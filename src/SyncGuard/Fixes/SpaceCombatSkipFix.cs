@@ -307,8 +307,8 @@ namespace SyncGuard.Fixes
             _dialogOpen = true;
 
             string text = L10n.T(
-                "Space battle started. Do you want to fight the battle or take an automatic victory?",
-                "Начался космический бой. Желаете провести бой или одержать автопобеду?");
+                "Fight normally or skip this space battle? Auto-Victory defeats enemies, repairs damage from this battle and keeps the rewards.",
+                "Провести бой или пропустить его? Автопобеда уничтожит врагов, устранит полученные в этом бою повреждения корабля и сохранит награды.");
             string autoWinLabel = L10n.T("Auto-Victory", "Автопобеда");
             string fightLabel = L10n.T("Fight", "Провести бой");
 
@@ -360,6 +360,7 @@ namespace SyncGuard.Fixes
             }
             catch (Exception e)
             {
+                _promptedAreaState = null; // Offer the choice again instead of holding the turn forever.
                 Log.Error("[" + Id + "] could not dispatch space-combat choice command", e);
             }
         }

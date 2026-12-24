@@ -32,6 +32,7 @@ internal static partial class Program
         VirtualPosition(mod);
         AreaTransition(mod);
         EntityReveal(mod);
+        SettingsMenu(mod);
         SpaceCombatSkip(mod);
         ProjectileLaunch(mod);
         ErrorPath(mod);

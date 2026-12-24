@@ -51,45 +51,24 @@ namespace SyncGuard
             modEntry.Info.Version = Version;
             RefreshGameModVersion(modEntry.Info.Id, Version);
             Log.Init(modEntry.Logger);
+            SettingsMenu.Bind(modEntry);
             try
             {
-                Settings = UnityModManager.ModSettings.Load<Settings>(modEntry);
+                Settings = Settings.Read(modEntry);
             }
             catch (Exception e)
             {
-                Log.Warn("Settings could not be read, using defaults: " + e.Message);
                 Settings = new Settings();
+                SettingsMenu.ReadOnly(modEntry);
+                Log.Error("Cannot read Settings.xml. Keeping the file unchanged and using defaults until restart", e);
             }
 
             Log.Verbose = Settings.Verbose;
-            if (Settings.SettingsRevision < 1)
+            if (Settings.Upgrade())
             {
-                // 0.6.13: the user asked for automatic resync; files written by earlier versions say false.
-                Settings.AutoResync = true;
-                Settings.ShareSaves = true;
-                Settings.SettingsRevision = 1;
-                try
-                {
-                    Settings.Save(modEntry);
-                }
-                catch (Exception)
-                {
-                    // Written again the next time the settings are saved.
-                }
-            }
-            try
-            {
-                if (!File.Exists(Path.Combine(modEntry.Path, "Settings.xml")))
-                {
-                    Settings.Save(modEntry);
-                }
-            }
-            catch (Exception e)
-            {
-                Log.Debug("Could not write the default settings file: " + e.Message);
+                SettingsMenu.SaveChanges(modEntry);
             }
 
-            // No OnGUI: the mod has nothing for the player to look at or to operate.
             modEntry.OnToggle = OnToggle;
             modEntry.OnUpdate = OnUpdate;
             modEntry.OnUnload = OnUnload;

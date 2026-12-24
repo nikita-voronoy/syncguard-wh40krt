@@ -1,13 +1,11 @@
+using System;
+using System.IO;
+using System.Xml.Serialization;
 using UnityModManagerNet;
 
 namespace SyncGuard.Core
 {
-    /// <summary>
-    /// Options, stored by the mod manager as Settings.xml next to the mod. The mod has no
-    /// window of its own: it is meant to be installed and forgotten. Everything is on by
-    /// default; this file exists so that a single part can be switched off if it ever
-    /// misbehaves.
-    /// </summary>
+    /// <summary>Unity Mod Manager settings, stored in Settings.xml next to the mod.</summary>
     public sealed class Settings : UnityModManager.ModSettings
     {
         /// <summary>Master switch for all fixes. A fix also needs every player in the session to have it.</summary>
@@ -57,7 +55,7 @@ namespace SyncGuard.Core
         /// Upon entering a space battle, ask whether to fight manually or take a synchronized automatic victory
         /// (preserving ship XP, Scrap, trophy items, cargo rewards and story triggers).
         /// </summary>
-        public bool AskSkipSpaceCombat = true;
+        public bool AskSkipSpaceCombat;
 
         /// <summary>Repair of this machine only: a unit's model that is still loading in the background no longer makes its spawn fail.</summary>
         public bool FixBundleRace = true;
@@ -214,9 +212,65 @@ namespace SyncGuard.Core
 
         public bool Verbose;
 
+        internal static Settings Read(UnityModManager.ModEntry entry)
+        {
+            var defaults = new Settings();
+            string path = defaults.GetPath(entry);
+            if (!File.Exists(path))
+            {
+                return defaults;
+            }
+
+            // ModSettings.Load also returns defaults on a parse error. Distinguish that
+            // case so neither a migration nor closing UMM can overwrite a damaged file.
+            using (var stream = File.OpenRead(path))
+            {
+                return (Settings?)new XmlSerializer(typeof(Settings)).Deserialize(stream)
+                    ?? throw new InvalidDataException("Settings.xml contains no settings.");
+            }
+        }
+
+        public bool Upgrade()
+        {
+            if (SettingsRevision >= 2)
+            {
+                return false;
+            }
+
+            // Old builds wrote true even when nobody had chosen to enable this feature.
+            AskSkipSpaceCombat = false;
+            SettingsRevision = 2;
+            return true;
+        }
+
+        // Keep the UMM XML format. Write beside the destination so a failed save cannot
+        // truncate an existing settings file. The menu can report a failed write.
         public override void Save(UnityModManager.ModEntry modEntry)
         {
-            Save(this, modEntry);
+            string path = GetPath(modEntry);
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = File.Create(temp))
+                {
+                    new XmlSerializer(typeof(Settings)).Serialize(stream, this);
+                }
+                if (File.Exists(path))
+                {
+                    File.Replace(temp, path, null);
+                }
+                else
+                {
+                    File.Move(temp, path);
+                }
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
         }
     }
 }
