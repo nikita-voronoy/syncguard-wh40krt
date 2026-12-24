@@ -67,6 +67,10 @@ namespace SyncGuard.Net
             NetGame.State state = GameApi.NetState;
             if (state != _lastState)
             {
+                if (IsTransfer(_lastState) && !IsTransfer(state))
+                {
+                    FixCoordinator.Cancel();
+                }
                 _lastState = state;
                 OnStateChanged(state);
             }
@@ -84,7 +88,6 @@ namespace SyncGuard.Net
                 RespecSyncFix.Forget();
                 SpaceCombatSkipFix.Forget();
                 TickResend.Forget();
-                FixCoordinator.OnLoadingBegan();
             }
         }
 
@@ -118,6 +121,9 @@ namespace SyncGuard.Net
             }
         }
 
+        private static bool IsTransfer(NetGame.State state) =>
+            state == NetGame.State.UploadSaveAndStartLoading || state == NetGame.State.DownloadSaveAndLoading;
+
         private static void OnStateChanged(NetGame.State state)
         {
             if (state == NetGame.State.StopPlaying)
@@ -126,12 +132,11 @@ namespace SyncGuard.Net
                 SessionEnd.OnSessionEnded();
             }
 
-            bool announces = state == NetGame.State.UploadSaveAndStartLoading || state == NetGame.State.DownloadSaveAndLoading;
+            bool announces = IsTransfer(state);
             if (_loadAnnounced && !announces)
             {
                 // The game left the loading state without this machine ever loading: the session it was in goes on.
                 _loadAnnounced = false;
-                FixCoordinator.OnLoadAborted();
             }
 
             if (!GameApi.InRoom)
@@ -141,16 +146,12 @@ namespace SyncGuard.Net
 
             if (announces)
             {
-                // The game has announced a load here. The machine that starts one goes on simulating
-                // while it looks for the save, and the others have not been told yet, so the session
-                // that is running is left alone: nothing is reset or switched before this machine is
-                // inside the loading process. The host decides the fixes now, with a current view of
-                // the room, so that its list reaches the clients early.
+                // The transfer hooks negotiate the shared set. Only local repairs are
+                // enabled while the game might still simulate the preceding session.
                 _loadAnnounced = true;
                 RefreshRoom();
                 SaveTransfer.Poll(Players);
                 FixRegistry.EnterRoom();
-                FixCoordinator.OnLoadAnnounced(Players);
             }
             else if (state == NetGame.State.Playing)
             {
@@ -250,7 +251,6 @@ namespace SyncGuard.Net
             }
 
             Rejoin.Poll();
-            FixCoordinator.PollHost(Players);
             RoleMemory.Poll();
             SessionEnd.Poll(Players);
             RespecSyncFix.Poll();
@@ -368,7 +368,7 @@ namespace SyncGuard.Net
 
             text.Append("  a new version of the mod: ")
                 .Append(!Main.Settings.HotReload ? "needs a restart of the game (switched off in the settings)"
-                    : HotReload.Available ? "is loaded without restarting the game, when this machine is not in a co-op room"
+                    : HotReload.Available ? "is loaded without restarting the game, in the lobby or outside a co-op session"
                     : "needs a restart of the game (the mod manager does not allow reloading this copy)").Append('\n');
 
             text.Append("  the save between players: ").Append(SaveTransfer.Status).Append('\n');

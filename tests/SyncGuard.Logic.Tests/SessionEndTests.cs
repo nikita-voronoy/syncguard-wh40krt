@@ -75,7 +75,7 @@ namespace SyncGuard.Logic.Tests
             var clientJournal = new TraceJournal { Version = "0.6.1", Events = new List<TraceEvent>(journal), From = 7284780, Until = 7290001 };
             TraceVerdict verdict = TraceCompare.Run(hostJournal, clientJournal);
 
-            string report = SessionEndReport.Render(host, client, verdict, hostJournal, clientJournal, "SwardeN", "Friend", 7284780, russian: false);
+            string report = SessionEndReport.Render(host, client, verdict, hostJournal, clientJournal, "SwardeN", "Friend", 7284780, Translations.English);
             Check.True(report.Contains("Friend lost the connection to the network server at 14:46:36. Cause in its log: ClientTimeout"), "who and why");
             Check.True(report.Contains("it stopped getting answers from the server"), "the cause is explained");
             Check.True(report.Contains("the game of Friend did not run for 11.4 s"), "the stall");
@@ -84,12 +84,12 @@ namespace SyncGuard.Logic.Tests
             Check.True(report.Contains("The session did not break off because of a desync"), "the journals agree");
             Check.True(report.Contains("The host's journal ends at tick 7290003, the client's at tick 7290001"), "where each journal ends");
 
-            string russian = SessionEndReport.Render(host, client, verdict, hostJournal, clientJournal, "SwardeN", "Друг", 7284780, russian: true);
+            string russian = SessionEndReport.Render(host, client, verdict, hostJournal, clientJournal, "SwardeN", "Друг", 7284780, Translations.For("ruRU"));
             Check.True(russian.Contains("КАК ЗАКОНЧИЛАСЬ КООПЕРАТИВНАЯ СЕССИЯ"), "russian title");
             Check.True(russian.Contains("Друг: соединение с сетевым сервером потеряно в 14:46:36. Причина по логу: ClientTimeout"), "russian conclusion");
-            Check.True(SessionEndReport.Headline(host, client, "SwardeN", "Friend", russian: false).Contains("ClientTimeout"), "log headline");
+            Check.True(SessionEndReport.Headline(host, client, "SwardeN", "Friend", Translations.English).Contains("ClientTimeout"), "log headline");
 
-            string withoutJournals = SessionEndReport.Render(host, client, null, null, null, "SwardeN", "Friend", 7284780, russian: false);
+            string withoutJournals = SessionEndReport.Render(host, client, null, null, null, "SwardeN", "Friend", 7284780, Translations.English);
             Check.True(withoutJournals.Contains("There are no journals of both machines to compare"), "no journals is said, not guessed around");
         }
 
@@ -107,7 +107,7 @@ namespace SyncGuard.Logic.Tests
             var clientJournal = new TraceJournal { Version = "0.6.1", Events = clientEvents, From = 100, Until = 205 };
             string report = SessionEndReport.Render(
                 SessionEndReport.Read(HostLog), SessionEndReport.Read(ClientLog), TraceCompare.Run(hostJournal, clientJournal), hostJournal, clientJournal,
-                "SwardeN", "Friend", 100, russian: false);
+                "SwardeN", "Friend", 100, Translations.English);
 
             Check.True(report.Contains("The simulations had already diverged before the session ended"), "said in the summary");
             Check.True(report.Contains("EVENT JOURNALS UP TO THE END OF THE SESSION"), "the journal report follows under its own title");
@@ -126,13 +126,13 @@ namespace SyncGuard.Logic.Tests
             Check.True(client.PreviousRun, "previous run");
             Check.Equal<string?>(null, client.DisconnectCause, "no cause");
             Check.Equal<string?>("14:46:33", client.LastTime, "where it stops");
-            string report = SessionEndReport.Render(SessionEndReport.Read(HostLog), client, null, null, null, "SwardeN", "Friend", 7284780, russian: false);
+            string report = SessionEndReport.Render(SessionEndReport.Read(HostLog), client, null, null, null, "SwardeN", "Friend", 7284780, Translations.English);
             Check.True(report.Contains("has no record of a lost connection: it simply stops at 14:46:33"), "said plainly");
             Check.True(report.Contains("log of its previous run of the game"), "and where the log came from");
 
             LogFindings crashed = SessionEndReport.Read(log + "Crash!!!\nSymInit: Symbol-SearchPath: ...\n");
             Check.True(crashed.Crashed, "the engine's crash banner");
-            Check.True(SessionEndReport.Render(null, crashed, null, null, null, "SwardeN", "Friend", 7284780, russian: false)
+            Check.True(SessionEndReport.Render(null, crashed, null, null, null, "SwardeN", "Friend", 7284780, Translations.English)
                 .Contains("The game of Friend crashed"), "is the conclusion");
         }
 
@@ -203,14 +203,14 @@ namespace SyncGuard.Logic.Tests
                 "[17.11.2026 05:30:00:000 - Net][Message]: [NetGame.StopPlaying] shouldLeave=True, reason=LoadMainMenuCoroutine\n"
                 + "[17.11.2026 05:30:00:010 - Net][Message]: PhotonManager.OnDisconnected() cause=DisconnectByClientLogic\n"
                 + "[17.11.2026 05:30:00:050 - SyncGuard][Message]: Left the room.\n";
-            string report = SessionEndReport.Render(SessionEndReport.Read(hostLog), null, null, null, null, "SwardeN", "Friend", 100, russian: false);
+            string report = SessionEndReport.Render(SessionEndReport.Read(hostLog), null, null, null, null, "SwardeN", "Friend", 100, Translations.English);
 
             Check.True(report.Contains("SwardeN lost the connection to the network server at 05:30:00: DisconnectByClientLogic (the game left the room itself)"), "the host left on purpose");
             Check.True(report.Contains("The log of Friend has not arrived yet"), "and the client's side is still to come");
 
             string stopped = SessionEndReport.Render(
                 SessionEndReport.Read("[17.11.2026 05:30:00:000 - Net][Message]: [NetGame.StopPlaying] shouldLeave=True, reason=NetLobbyVM\n"),
-                null, null, null, null, "SwardeN", "Friend", 100, russian: false);
+                null, null, null, null, "SwardeN", "Friend", 100, Translations.English);
             Check.True(stopped.Contains("The game of SwardeN stopped the session itself at 05:30:00, reason: NetLobbyVM."), "a stop without a disconnect line");
         }
 

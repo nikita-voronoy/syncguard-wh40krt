@@ -97,14 +97,14 @@ namespace SyncGuard.Logic.Tests
             Check.Equal(TraceKind.Uuid, verdict.Differences[0].OnlyClient[0].Kind, "in the order they happened");
             Check.True(verdict.Before.Count > 0 && verdict.Before[verdict.Before.Count - 1].Tick < 104, "context comes from before the difference");
 
-            string report = TraceReport.Render(verdict, host, client, "Host", "Friend", 110, russian: false);
+            string report = TraceReport.Render(verdict, host, client, "Host", "Friend", 110, Translations.English);
             Check.True(report.Contains("FIRST DIFFERENCE IN THE SIMULATION: tick 104"), "the tick is named");
             Check.True(report.Contains("Something happened on Friend that did not happen on Host"), "the side is named");
             Check.True(report.Contains("ToyBox.Something.Do"), "the foreign frame is pointed out");
             Check.True(report.Contains("6 ticks (0.3 s)"), "how long before detection");
-            string russian = TraceReport.Render(verdict, host, client, "Хост", "Друг", 110, russian: true);
+            string russian = TraceReport.Render(verdict, host, client, "Хост", "Друг", 110, Translations.For("ruRU"));
             Check.True(russian.Contains("ПЕРВОЕ РАСХОЖДЕНИЕ В ХОДЕ СИМУЛЯЦИИ: тик 104"), "russian headline");
-            Check.True(TraceReport.Headline(verdict, "Host", "Friend", 110, russian: false).Contains("tick 104"), "log headline");
+            Check.True(TraceReport.Headline(verdict, "Host", "Friend", 110, Translations.English).Contains("tick 104"), "log headline");
         }
 
         public static void TestSameStepWithDifferentNumbersPointsAtTheInputs()
@@ -116,7 +116,7 @@ namespace SyncGuard.Logic.Tests
             clientRun[at] = new TraceEvent { Tick = 104, Kind = TraceKind.Roll, Flags = Sim, Text = "RuleRollParry Lacerax -> Argenta {Chance=20,Roll=30,Result=False}" };
 
             TraceVerdict verdict = TraceCompare.Run(Journal("host", hostRun), Journal("client", clientRun));
-            string report = TraceReport.Render(verdict, Journal("host", hostRun), Journal("client", clientRun), "Host", "Friend", 120, russian: false);
+            string report = TraceReport.Render(verdict, Journal("host", hostRun), Journal("client", clientRun), "Host", "Friend", 120, Translations.English);
 
             Check.Equal(104, verdict.FirstTick, "first differing tick");
             Check.True(report.Contains("The same step gave different numbers"), "recognised as the same step");
@@ -182,7 +182,7 @@ namespace SyncGuard.Logic.Tests
             Check.Equal(-1, verdict.FirstTick, "calculations, isolated events and events outside the update are no difference");
             Check.Equal(0, verdict.HostSuspects.Count, "the host changed nothing from outside");
             Check.Equal(2, verdict.ClientSuspects.Count, "the client's two changes from outside the simulation are listed");
-            string report = TraceReport.Render(verdict, Journal("host", Run()), client, "Host", "Friend", 108, russian: false);
+            string report = TraceReport.Render(verdict, Journal("host", Run()), client, "Host", "Friend", 108, Translations.English);
             Check.True(report.Contains("NO DIFFERENCE IN THE SIMULATION"), "says so");
             Check.True(report.Contains("Unit[Argenta] WeaponSkill 5 <- ToyBox"), "and shows what was changed from outside");
         }
@@ -200,7 +200,7 @@ namespace SyncGuard.Logic.Tests
             var early = new List<TraceEvent> { new TraceEvent { Tick = 1, Kind = TraceKind.Command, Flags = Sim, Text = "a" } };
             TraceVerdict verdict = TraceCompare.Run(Journal("host", early), Journal("client", Run()));
             Check.True(!verdict.Comparable, "not comparable");
-            Check.True(TraceReport.Render(verdict, Journal("host", early), Journal("client", Run()), "Host", "Friend", 108, russian: false)
+            Check.True(TraceReport.Render(verdict, Journal("host", early), Journal("client", Run()), "Host", "Friend", 108, Translations.English)
                 .Contains("could not be compared"), "the report says why");
         }
 
@@ -330,7 +330,7 @@ namespace SyncGuard.Logic.Tests
             Check.Equal(1, verdict.SuspectsOnBoth, "it is counted");
             Check.Equal(1, verdict.ClientSuspects.Count, "what only one machine did is listed");
             Check.Equal(TraceKind.Rng, verdict.ClientSuspects[0].Kind, "the draw");
-            string report = TraceReport.Render(verdict, host, client, "Host", "Friend", 108, russian: false);
+            string report = TraceReport.Render(verdict, host, client, "Host", "Friend", 108, Translations.English);
             Check.True(report.Contains("in a frame step of the update"), "the report says where it happened");
             Check.True(report.Contains("Left out: 1"), "and how much it left out");
             Check.True(TraceCodec.Parse(TraceCodec.ToText(client))!.Events.Exists(e => e.Frame && e.Kind == TraceKind.Rng), "the flag survives the text form");
@@ -392,7 +392,7 @@ namespace SyncGuard.Logic.Tests
             Check.Equal(6300, verdict.FirstTick, "the reordered load is no difference; the missing modifier is");
             Check.Equal(1, verdict.DifferingTicks, "and nothing else");
             Check.Equal(1, verdict.Differences[0].OnlyHost.Count, "one event");
-            string report = TraceReport.Render(verdict, hostBack, clientBack, "Host", "Friend", 6700, russian: true);
+            string report = TraceReport.Render(verdict, hostBack, clientBack, "Host", "Friend", 6700, Translations.For("ruRU"));
             Check.True(report.Contains("тик 6300, за 400 тиков (20 с)"), "the report names the tick and the lead");
             Check.True(report.Contains("Kingmaker.A.B"), "and the code");
         }
@@ -403,8 +403,8 @@ namespace SyncGuard.Logic.Tests
             TraceJournal client = Journal("client", Run());
             client.Version = "0.6.1";
             TraceVerdict verdict = TraceCompare.Run(host, client);
-            Check.True(TraceReport.Render(verdict, host, client, "Host", "Friend", 108, russian: false).Contains("different versions of the mod (test and 0.6.1)"), "warned");
-            Check.True(!TraceReport.Render(verdict, host, Journal("client", Run()), "Host", "Friend", 108, russian: false).Contains("WARNING"), "not warned when equal");
+            Check.True(TraceReport.Render(verdict, host, client, "Host", "Friend", 108, Translations.English).Contains("different versions of the mod (test and 0.6.1)"), "warned");
+            Check.True(!TraceReport.Render(verdict, host, Journal("client", Run()), "Host", "Friend", 108, Translations.English).Contains("WARNING"), "not warned when equal");
         }
 
         public static void TestTheReportFollowsADifferentRollBackToWhatChangedTheUnit()
@@ -435,8 +435,8 @@ namespace SyncGuard.Logic.Tests
             client.Sites[4] = "DMD<Kingmaker.EntitySystem.Stats.ModifiableValue::AddModifier> <- Kingmaker.UI.Common.CalculatorUnitPair.UpdateCalculator <- UnityEngine.EventSystems.EventSystem.Update";
 
             TraceVerdict verdict = TraceCompare.Run(host, client);
-            string report = TraceReport.Render(verdict, host, client, "Host", "Friend", 108, russian: false);
-            string headline = TraceReport.Headline(verdict, "Host", "Friend", 108, russian: false);
+            string report = TraceReport.Render(verdict, host, client, "Host", "Friend", 108, Translations.English);
+            string headline = TraceReport.Headline(verdict, "Host", "Friend", 108, Translations.English);
 
             Check.Equal(106, verdict.FirstTick, "first differing tick");
             Check.True(report.Contains("The same step gave different numbers: [roll] RuleRollParry"), "the step is named although more followed on one machine");
@@ -491,14 +491,14 @@ namespace SyncGuard.Logic.Tests
             client.Errors.Add("NullReferenceException: Object reference not set @ at SyncGuard.Diagnostics.RecorderHooks.Label");
 
             TraceVerdict verdict = TraceCompare.Run(host, client);
-            string report = TraceReport.Render(verdict, host, client, "Host", "Friend", 506, russian: false);
+            string report = TraceReport.Render(verdict, host, client, "Host", "Friend", 506, Translations.English);
 
             Check.Equal(500, verdict.FirstTick, "tick");
             Check.True(report.Contains("Friend took 2 more id(s) from the synchronized id stream than Host, and nothing that was recorded there carries them: 55073f9261d0, 0fbe8fa88526."), "the two ids are named");
             Check.True(report.Contains("that shift, not separate differences"), "what follows is put down to the shift");
             Check.True(report.Contains("The code that took them: Kingmaker.Utility.GuidUtility.Uuid.CreateString <- Kingmaker.UnitLogic.Abilities.AbilityData..ctor <- Kingmaker.UI.ActionBar.Slot.Refresh"), "with the code that drew them");
             Check.True(report.Contains("The recorder of Friend could not write down some events:") && report.Contains("RecorderHooks.Label"), "holes in a journal are reported");
-            Check.True(TraceReport.Headline(verdict, "Host", "Friend", 506, russian: false).Contains("took 2 more id(s)"), "log headline");
+            Check.True(TraceReport.Headline(verdict, "Host", "Friend", 506, Translations.English).Contains("took 2 more id(s)"), "log headline");
             Check.True(TraceCodec.Parse(TraceCodec.ToText(client))!.Errors.Count == 1, "errors survive the text form");
         }
 
@@ -514,7 +514,7 @@ namespace SyncGuard.Logic.Tests
             TraceVerdict verdict = TraceCompare.Run(host, client);
             Check.Equal(-1, verdict.FirstTick, "copies differ from machine to machine and are not compared");
             Check.Equal(1, verdict.ClientSuspects.Count, "but a copy that reacts inside the simulation is listed");
-            string report = TraceReport.Render(verdict, host, client, "Host", "Friend", 108, russian: false);
+            string report = TraceReport.Render(verdict, host, client, "Host", "Friend", 108, Translations.English);
             Check.True(report.Contains("in the simulation, on a copy of a character that the interface keeps for itself"), "and called what it is");
             Check.True(TraceCodec.Parse(TraceCodec.ToText(client))!.Events.Exists(e => e.Copy), "the flag survives the text form");
         }

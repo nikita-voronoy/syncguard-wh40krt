@@ -68,7 +68,7 @@ namespace SyncGuard.Fixes
                 VisualStreamsMaskFix.Install, () => Main.Settings.FixVisualStreams, VisualStreamsMaskFix.SetActive),
             new Fix(MapHighlightHashFix.Id, "whether a map object already flashed its reveal highlight outline is left out of the state hash",
                 MapHighlightHashFix.Install, () => Main.Settings.FixMapHighlightHash, MapHighlightHashFix.SetActive),
-            new Fix(ProjectileLocatorFix.Id, "a projectile launch always consumes the same number of random values",
+            new Fix(ProjectileLocatorFix.Id, "starship hull visuals cannot shift the shared projectile stream, unit and point launches stay native",
                 ProjectileLocatorFix.Install, () => Main.Settings.FixProjectiles, ProjectileLocatorFix.SetActive),
             new Fix(FrustumBoundsFix.Id, "whether a unit is on screen no longer depends on its loaded model",
                 FrustumBoundsFix.Install, () => Main.Settings.FixFrustumBounds, FrustumBoundsFix.SetActive),

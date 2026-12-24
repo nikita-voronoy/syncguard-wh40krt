@@ -7,33 +7,29 @@ namespace SyncGuard.Logic
 {
     public static partial class TraceReport
     {
-        private static void AppendOnly(StringBuilder text, List<TraceEvent> events, TraceJournal journal, string name, bool russian)
+        private static void AppendOnly(StringBuilder text, List<TraceEvent> events, TraceJournal journal, string name, Translations strings)
         {
             if (events.Count == 0)
             {
                 return;
             }
 
-            text.Append('\n').Append(T(russian, "   Only on ", "   Только на машине ")).Append(name).Append(" (").Append(events.Count).Append("):\n");
+            text.Append('\n').Append(strings.Format("Trace.ExclusiveEvents", name, events.Count));
             int shown = Math.Min(events.Count, 20);
             for (int i = 0; i < shown; i++)
             {
-                AppendEvent(text, events[i], journal, "     ", russian);
+                AppendEvent(text, events[i], journal, "     ", strings);
             }
 
             if (events.Count > shown)
             {
-                text.Append(T(russian, "     ... and ", "     ... и ещё ")).Append(events.Count - shown).Append('\n');
+                text.Append(strings.Format("Trace.MoreEvents", events.Count - shown));
             }
         }
 
-        private static void AppendTick(StringBuilder text, List<TraceEvent> all, List<TraceEvent> only, List<TraceEvent> other, string name, int tick, bool russian)
+        private static void AppendTick(StringBuilder text, List<TraceEvent> all, List<TraceEvent> only, List<TraceEvent> other, string name, int tick, Translations strings)
         {
-            text.Append('\n').Append(T(russian, "   The whole tick ", "   Весь тик ")).Append(tick).Append(T(russian, " on ", " на машине "))
-                .Append(name).Append(T(
-                    russian,
-                    " ('>' the other machine lacks it, '~' a calculation that came out differently there):\n",
-                    " ('>' — этого нет на другой машине, '~' — расчёт, который там дал другое):\n"));
+            text.Append('\n').Append(strings.Format("Trace.TickDetails", tick, name));
             var marks = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (TraceEvent item in only)
             {
@@ -51,7 +47,7 @@ namespace SyncGuard.Logic
 
             if (all.Count == 0)
             {
-                text.Append(T(russian, "     (nothing)\n", "     (ничего)\n"));
+                text.Append(strings.Get("Trace.NoTickEvents"));
             }
 
             int shown = Math.Min(all.Count, MaxTickLines);
@@ -70,33 +66,32 @@ namespace SyncGuard.Logic
 
             if (all.Count > shown)
             {
-                text.Append(T(russian, "     ... and ", "     ... и ещё ")).Append(all.Count - shown).Append('\n');
+                text.Append(strings.Format("Trace.MoreEvents", all.Count - shown));
             }
         }
 
-        private static void AppendSuspects(StringBuilder text, List<TraceEvent> suspects, TraceJournal journal, string name, bool russian)
+        private static void AppendSuspects(StringBuilder text, List<TraceEvent> suspects, TraceJournal journal, string name, Translations strings)
         {
             text.Append('\n').Append("   ").Append(name).Append(": ");
             if (suspects.Count == 0)
             {
-                text.Append(T(russian, "none recorded\n", "не записано ни одного\n"));
+                text.Append(strings.Get("Trace.NoSuspects"));
                 return;
             }
 
             text.Append(suspects.Count).Append('\n');
             foreach (TraceEvent item in suspects)
             {
-                text.Append("     ").Append(T(russian, "tick ", "тик ")).Append(item.Tick)
-                    .Append(!item.InTick ? T(russian, " (outside the game's update)", " (вне обновления игры)")
-                        : item.Copy ? T(russian, " (in the simulation, on a copy of a character that the interface keeps for itself)",
-                            " (в симуляции, на копии персонажа, которую интерфейс держит для себя)")
-                        : item.Frame ? T(russian, " (in a frame step of the update, not a simulation step)", " (в кадровом шаге обновления, не в шаге симуляции)")
-                        : T(russian, " (inside the update, random numbers isolated)", " (внутри обновления, случайные числа изолированы)")).Append('\n');
-                AppendEvent(text, item, journal, "       ", russian);
+                string key = !item.InTick ? "Trace.OutsideUpdate"
+                    : item.Copy ? "Trace.CharacterCopy"
+                    : item.Frame ? "Trace.FrameStep"
+                    : "Trace.IsolatedRandom";
+                text.Append(strings.Format(key, item.Tick));
+                AppendEvent(text, item, journal, "       ", strings);
             }
         }
 
-        private static void AppendEvent(StringBuilder text, TraceEvent item, TraceJournal journal, string indent, bool russian)
+        private static void AppendEvent(StringBuilder text, TraceEvent item, TraceJournal journal, string indent, Translations strings)
         {
             text.Append(indent).Append('[').Append(TraceCodec.Code(item.Kind)).Append("] ").Append(item.Text).Append('\n');
             string? stack = journal.Stack(item.Site);
@@ -106,7 +101,7 @@ namespace SyncGuard.Logic
             }
 
             string[] frames = stack.Split(new[] { " <- " }, StringSplitOptions.RemoveEmptyEntries);
-            text.Append(indent).Append(T(russian, "    called from: ", "    вызвано из: "));
+            text.Append(indent).Append(strings.Get("Trace.CalledFrom"));
             int shown = Math.Min(frames.Length, MaxFrames);
             for (int i = 0; i < shown; i++)
             {

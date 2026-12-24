@@ -13,7 +13,7 @@ namespace SyncGuard.Logic.Tests
         private static readonly ISaveCodec Deflate = new DeflateCodec();
         private static readonly ISaveCodec Brotli = new BrotliForTests();
 
-        private static ISaveCodec Codecs(byte id)
+        internal static ISaveCodec Codecs(byte id)
         {
             if (id == DeflateCodec.CodecId)
             {
@@ -29,7 +29,7 @@ namespace SyncGuard.Logic.Tests
         }
 
         /// <summary>The same format the game's runtime library writes, from the platform's own implementation.</summary>
-        private sealed class BrotliForTests : ISaveCodec
+        internal sealed class BrotliForTests : ISaveCodec
         {
             public const byte CodecId = 2;
 

@@ -125,6 +125,148 @@ namespace SyncGuard.Logic.Tests
             return save.Select(f => new KeyValuePair<string, byte[]>(f.Name, f.Data));
         }
 
+        private static SharedSaveArchive Previews(params (string Name, byte[] Data)[] files)
+        {
+            using var source = new ZipArchive(new MemoryStream(Payload(files).ToArray()), ZipArchiveMode.Read);
+            return SharedSaveArchive.Read(source);
+        }
+
+        private static byte[] ReceiveShared(byte[] content, string meta)
+        {
+            var assembler = new FileAssembler(content.Length);
+            ReceivedFile? received = null;
+            foreach (byte[] frame in FileCodec.Encode(0, FileKind.SharedSave, 42, content).AsEnumerable().Reverse())
+            {
+                Check.True(FileCodec.TryDecode(frame, frame.Length, out FilePart? part), "shared save frame");
+                received = assembler.Add(3, part!);
+            }
+
+            byte[] head = Encoding.UTF8.GetBytes(meta + "\n");
+            Check.True(received != null && received.Content.AsSpan().StartsWith(head), "the description arrives in UTF-8");
+            return received!.Content[head.Length..];
+        }
+
+        public static void TestSharedSavePreviewsTravelWholeAndAsChanges()
+        {
+            const string meta = "quick\tБыстрое сохранение";
+            foreach (ISaveCodec codec in new[] { Deflate, new SaveDeltaTests.BrotliForTests() })
+            {
+                using var host = new Machine();
+                using var client = new Machine();
+                var random = new Random(27);
+                var game = new[] { ("header.json", Text(random, 2000)), ("area.fog", Text(random, 4000)) };
+                ArraySegment<byte> payload = Payload(game);
+                SaveExchangeStats Transfer(Machine from, Machine to, int maxBytes, params (string Name, byte[] Data)[] images)
+                {
+                    var held = new[] { SavePipeline.Holdings(to.Store) };
+                    byte[] content = Previews(images).Prepare(payload, meta, maxBytes,
+                        (zip, limit) => SavePipeline.Prepare(zip, from.Store, held, codec, SaveDeltaTests.Codecs, limit), out _);
+                    Check.True(content.Length <= maxBytes, "the shared save fits the wire budget");
+                    byte[] package = ReceiveShared(content, meta);
+                    byte[] restored = SavePipeline.Restore(package, to.Store, codec, SaveDeltaTests.Codecs, out SaveExchangeStats stats);
+                    Arrives(game.Concat(images).ToArray(), restored, "shared slot, codec " + codec.Id);
+                    return stats;
+                }
+
+                byte[] low = new byte[8000], high = new byte[90000];
+                random.NextBytes(low);
+                random.NextBytes(high);
+                Check.Equal(4, Transfer(host, client, 128 * 1024, ("header.png", low), ("highres.png", high)).Whole, "first save with both previews");
+                random.NextBytes(low);
+                high[45000] ^= 1;
+                // Only the delta fits. Dropping the large preview based on the zip size would lose it.
+                SaveExchangeStats next = Transfer(client, host, 16 * 1024, ("header.png", low), ("highres.png", high));
+                Check.Equal(2, next.Same, "only the game files stayed the same");
+                Check.Equal(1, next.Patched, "the large preview travelled as changes");
+                Check.Equal(2, Transfer(host, client, 4096).Files, "a slot without previews never inherits old images");
+                Arrives(game, payload.ToArray(), "the session payload remains untouched");
+            }
+        }
+
+        public static void TestSharedSaveAddsOnlyMissingRootPreviewsToTheGameZip()
+        {
+            const string meta = "manual\tОбщий слот";
+            var header = ("header.json", new byte[] { 1 });
+            var low = ("header.png", new byte[] { 2 });
+            var high = ("highres.png", new byte[] { 3 });
+            var source = Previews(("header.json", new byte[] { 4 }), ("history", new byte[] { 5 }), ("nested/header.png", new byte[] { 6 }), low, high);
+            byte[] SendZip(SharedSaveArchive archive, params (string Name, byte[] Data)[] game) =>
+                ReceiveShared(archive.Prepare(Payload(game), meta, 4096, (_, _) => null, out _), meta);
+
+            Arrives(new[] { header, low, high }, SendZip(source, header), "only the two previews return");
+            var existing = ("header.png", new byte[] { 7 });
+            Arrives(new[] { header, existing, high }, SendZip(source, header, existing, high), "existing entries stay unique and unchanged");
+            Arrives(new[] { header, existing, high }, SendZip(source, header, existing), "only the missing preview is added");
+            Arrives(new[] { header, high }, SendZip(Previews(("header.png", Array.Empty<byte>()), high), header), "empty thumbnail");
+            Arrives(new[] { header, low }, SendZip(Previews(low), header), "missing large preview");
+            Arrives(new[] { header, low }, SendZip(Previews(low, ("highres.png", new byte[8 * 1024 * 1024 + 1])), header), "oversized preview");
+            Arrives(new[] { header }, SendZip(Previews(("nested/header.png", low.Item2)), header), "no root previews");
+        }
+
+        public static void TestSharedSaveBudgetIncludesTheDescriptionAndNewline()
+        {
+            const string meta = "manual\tМостик";
+            int head = Encoding.UTF8.GetByteCount(meta + "\n");
+            var header = ("header.json", new byte[] { 1 });
+            var low = ("header.png", new byte[] { 2 });
+            ArraySegment<byte> payload = Payload(header);
+            var source = Previews(low, ("highres.png", new byte[] { 3 }));
+            int small = Previews(low).Prepare(payload, meta, 4096, (_, _) => null, out _).Length;
+            byte[] SendWithLimit(int max) => ReceiveShared(source.Prepare(payload, meta, max, (_, budget) =>
+            {
+                Check.Equal(max - head, budget, "budget available for the package");
+                return null;
+            }, out _), meta);
+
+            Arrives(new[] { header, low }, SendWithLimit(small), "only the thumbnail fits");
+            Arrives(new[] { header }, SendWithLimit(small - 1), "one byte short of the thumbnail");
+            Arrives(new[] { header }, SendWithLimit(head + payload.Count), "the original just fits");
+            try
+            {
+                SendWithLimit(head + payload.Count - 1);
+                throw new InvalidOperationException("the original would exceed the receiver's limit");
+            }
+            catch (InvalidDataException)
+            {
+            }
+
+            using var host = new Machine();
+            Check.True(SavePipeline.Prepare(payload, host.Store, Array.Empty<SaveHoldings>(), Deflate, Codecs, 1) == null, "oversized package refused");
+            Check.Equal(0, host.Store.Ids().Count, "a rejected package stays out of the cache");
+        }
+
+        public static void TestSharedSlotIsPublishedOnlyAfterTheWrite()
+        {
+            using var client = new Machine();
+            Directory.CreateDirectory(client.Folder);
+            string slot = Path.Combine(client.Folder, "Shared_quick.zks");
+            var old = Payload(("header.png", new byte[] { 1 })).ToArray();
+            var newer = Payload(("header.png", new byte[] { 2 })).ToArray();
+            SharedSaveArchive.Publish(slot, old);
+            using (FileStream previous = File.Open(slot, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            {
+                SharedSaveArchive.Publish(slot, newer);
+                using var copy = new MemoryStream();
+                previous.CopyTo(copy);
+                Check.True(copy.ToArray().SequenceEqual(old), "an existing reader still sees the complete old save");
+            }
+
+            Check.True(File.ReadAllBytes(slot).SequenceEqual(newer), "a new reader sees the new slot");
+            string occupied = Path.Combine(client.Folder, "occupied.zks");
+            Directory.CreateDirectory(occupied);
+            try
+            {
+                SharedSaveArchive.Publish(occupied, old);
+                throw new InvalidOperationException("cannot publish over a directory");
+            }
+            catch (IOException)
+            {
+            }
+
+            Check.True(Directory.Exists(occupied), "the existing target is untouched");
+            Check.Equal(0, Directory.GetFiles(client.Folder, "*.part").Length, "no partial files left behind");
+        }
+
         public static void TestASaveGoesBackAndForthBetweenTwoMachines()
         {
             var random = new Random(21);

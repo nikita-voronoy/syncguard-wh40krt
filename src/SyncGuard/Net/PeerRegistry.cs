@@ -129,8 +129,14 @@ namespace SyncGuard.Net
                     features.Add(Features.RespecPlan);
                 }
 
-                // Fixes are offered by id; one is used only if every player offers the same id.
-                features.AddRange(FixRegistry.Offered());
+                if (FixCoordinator.Installed)
+                {
+                    features.Add(FixSchedule.Capability);
+                    foreach (string id in FixRegistry.Offered())
+                    {
+                        features.Add(FixSchedule.Advertise(id));
+                    }
+                }
 
                 return new PeerCaps(PeerCaps.CurrentProtocol, Main.Version, features);
             }
@@ -220,6 +226,8 @@ namespace SyncGuard.Net
         {
             return Peers.TryGetValue(actor, out PeerCaps? caps) && caps.Has(feature);
         }
+
+        public static PeerCaps? ReadCurrent(int actor) => TryRead(actor, out var caps) ? caps : null;
 
         private static bool TryRead(int actor, out PeerCaps? caps)
         {

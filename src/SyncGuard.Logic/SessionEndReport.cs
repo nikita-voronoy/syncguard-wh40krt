@@ -288,86 +288,63 @@ namespace SyncGuard.Logic
         }
 
         /// <summary>One or two lines for the game log.</summary>
-        public static string Headline(LogFindings? host, LogFindings? client, string hostName, string clientName, bool russian)
+        public static string Headline(LogFindings? host, LogFindings? client, string hostName, string clientName, Translations strings)
         {
-            return string.Join(" | ", Conclude(host, client, hostName, clientName, russian));
+            return string.Join(" | ", Conclude(host, client, hostName, clientName, strings));
         }
 
         public static string Render(
             LogFindings? host, LogFindings? client, TraceVerdict? verdict, TraceJournal? hostJournal, TraceJournal? clientJournal,
-            string hostName, string clientName, int sessionTick, bool russian)
+            string hostName, string clientName, int sessionTick, Translations strings)
         {
             var text = new StringBuilder();
-            text.Append(T(russian, "HOW A CO-OP SESSION ENDED", "КАК ЗАКОНЧИЛАСЬ КООПЕРАТИВНАЯ СЕССИЯ")).Append('\n');
-            text.Append(T(russian, "The session had started at tick ", "Сессия началась на тике ")).Append(sessionTick)
-                .Append(T(russian, ". Host: ", ". Хост: ")).Append(hostName).Append(T(russian, ". Client: ", ". Клиент: ")).Append(clientName).Append(".\n");
+            text.Append(strings.Get("SessionEnd.Title")).Append('\n');
+            text.Append(strings.Format("SessionEnd.SessionDetails", sessionTick, hostName, clientName));
             if (client != null && client.PreviousRun)
             {
-                text.Append(T(
-                    russian,
-                    "The client's log is the log of its previous run of the game: that run ended inside the session without leaving it.\n",
-                    "Лог клиента взят из предыдущего запуска его игры: тот запуск закончился внутри сессии, не выйдя из неё.\n"));
+                text.Append(strings.Get("SessionEnd.ClientPreviousRun"));
             }
 
             if (host != null && host.PreviousRun)
             {
-                text.Append(T(
-                    russian,
-                    "The host's log is the log of its previous run of the game: that run ended inside the session without leaving it.\n",
-                    "Лог хоста взят из предыдущего запуска его игры: тот запуск закончился внутри сессии, не выйдя из неё.\n"));
+                text.Append(strings.Get("SessionEnd.HostPreviousRun"));
             }
 
-            text.Append('\n').Append(T(russian, "1. WHAT HAPPENED\n", "1. ЧТО ПРОИЗОШЛО\n"));
-            foreach (string line in Conclude(host, client, hostName, clientName, russian))
+            text.Append('\n').Append(strings.Get("SessionEnd.Summary"));
+            foreach (string line in Conclude(host, client, hostName, clientName, strings))
             {
                 text.Append("   ").Append(line).Append('\n');
             }
 
-            AppendLog(text, client, T(russian, "2. IN THE CLIENT'S LOG (", "2. В ЛОГЕ КЛИЕНТА (") + clientName + ")", russian);
-            AppendLog(text, host, T(russian, "3. IN THE HOST'S LOG (", "3. В ЛОГЕ ХОСТА (") + hostName + ")", russian);
+            AppendLog(text, client, strings.Format("SessionEnd.ClientLog", clientName), strings);
+            AppendLog(text, host, strings.Format("SessionEnd.HostLog", hostName), strings);
 
-            text.Append('\n').Append(T(russian, "4. EVENT JOURNALS\n", "4. ЖУРНАЛЫ СОБЫТИЙ\n"));
+            text.Append('\n').Append(strings.Get("SessionEnd.Journals"));
             if (verdict == null || hostJournal == null || clientJournal == null)
             {
-                text.Append(T(
-                    russian,
-                    "   There are no journals of both machines to compare (recording is off on one of them, or a journal has not arrived).\n",
-                    "   Журналов обеих машин для сравнения нет (на одной из них запись выключена, либо журнал не дошёл).\n"));
+                text.Append(strings.Get("SessionEnd.MissingJournals"));
                 return text.ToString();
             }
 
-            text.Append(T(russian, "   The host's journal ends at tick ", "   Журнал хоста кончается на тике ")).Append(hostJournal.Until >= 0 ? hostJournal.Until : hostJournal.LastTick)
-                .Append(T(russian, ", the client's at tick ", ", журнал клиента — на тике ")).Append(clientJournal.Until >= 0 ? clientJournal.Until : clientJournal.LastTick)
-                .Append(".\n");
+            int hostEnd = hostJournal.Until >= 0 ? hostJournal.Until : hostJournal.LastTick;
+            int clientEnd = clientJournal.Until >= 0 ? clientJournal.Until : clientJournal.LastTick;
+            text.Append(strings.Format("SessionEnd.JournalEndTicks", hostEnd, clientEnd));
             if (!verdict.Comparable)
             {
-                text.Append(T(russian, "   They could not be compared: ", "   Сравнить их не удалось: ")).Append(verdict.Problem).Append('\n');
+                text.Append(strings.Format("SessionEnd.ComparisonFailed", verdict.Problem));
                 return text.ToString();
             }
 
             if (verdict.FirstTick < 0)
             {
-                text.Append(T(
-                    russian,
-                    "   Up to the end both machines ran the same simulation: every recorded event of ticks ",
-                    "   До самого конца обе машины вели одну и ту же симуляцию: все записанные события тиков "))
-                    .Append(verdict.FromTick).Append("..").Append(verdict.ToTick)
-                    .Append(T(russian, " is the same. The session did not break off because of a desync.\n", " совпадают. Сессия оборвалась не из-за десинка.\n"));
+                text.Append(strings.Format("SessionEnd.MatchingEvents", verdict.FromTick, verdict.ToTick));
                 return text.ToString();
             }
 
-            int endTick = Math.Min(hostJournal.Until >= 0 ? hostJournal.Until : hostJournal.LastTick, clientJournal.Until >= 0 ? clientJournal.Until : clientJournal.LastTick);
-            text.Append(T(
-                russian,
-                "   The simulations had already diverged before the session ended; the details follow.\n\n",
-                "   Симуляции разошлись ещё до конца сессии; подробности ниже.\n\n"));
-            text.Append(TraceReport.Render(verdict, hostJournal, clientJournal, hostName, clientName, endTick, russian, sessionEnd: true));
+            int endTick = Math.Min(hostEnd, clientEnd);
+            text.Append(strings.Get("SessionEnd.SimulationDiverged"));
+            text.Append(TraceReport.Render(verdict, hostJournal, clientJournal, hostName, clientName, endTick, strings, sessionEnd: true));
             return text.ToString();
-        }
-
-        private static string T(bool russian, string english, string russianText)
-        {
-            return russian ? russianText : english;
         }
     }
 }

@@ -11,8 +11,6 @@ namespace SyncGuard.Logic
         private const double SecondsPerTick = 0.05;
         private const int MaxTickLines = 60;
         private const int MaxFrames = 12;
-        private const string LikelyCauseEnglish = "LIKELY CAUSE";
-        private const string LikelyCauseRussian = "ВЕРОЯТНАЯ ПРИЧИНА";
 
         // Namespaces of the game, its engine and the runtime. A frame from anywhere else is another mod's code.
         private static readonly string[] OwnPrefixes =
@@ -57,36 +55,29 @@ namespace SyncGuard.Logic
 
         /// <summary>One or two lines for the game log.</summary>
         /// <param name="sessionEnd">The journals were kept because the session broke off, not because the game saw a desync.</param>
-        public static string Headline(TraceVerdict verdict, string hostName, string clientName, int desyncTick, bool russian, bool sessionEnd = false)
+        public static string Headline(TraceVerdict verdict, string hostName, string clientName, int desyncTick, Translations strings, bool sessionEnd = false)
         {
             if (!verdict.Comparable)
             {
-                return T(russian, "the journals could not be compared: ", "журналы не удалось сравнить: ") + verdict.Problem;
+                return strings.Format("Trace.HeadlineComparisonFailed", verdict.Problem);
             }
 
             if (verdict.FirstTick < 0)
             {
-                return T(
-                    russian,
-                    "the recorded simulation events are identical on both machines up to tick " + verdict.ToTick
-                        + "; shared state changed outside the simulation on one machine only: " + verdict.HostSuspects.Count + " time(s) on "
-                        + hostName + ", " + verdict.ClientSuspects.Count + " time(s) on " + clientName + ".",
-                    "записанные события симуляции совпадают на обеих машинах до тика " + verdict.ToTick
-                        + "; общее состояние менялось вне симуляции только на одной машине: " + hostName + " — " + verdict.HostSuspects.Count + ", "
-                        + clientName + " — " + verdict.ClientSuspects.Count + ".");
+                return strings.Format("Trace.HeadlineMatchingEvents",
+                    verdict.ToTick, hostName, verdict.HostSuspects.Count, clientName, verdict.ClientSuspects.Count);
             }
 
             TickDifference first = verdict.Differences[0];
             var text = new StringBuilder();
-            text.Append(T(russian, "first difference at tick ", "первое расхождение на тике ")).Append(first.Tick)
-                .Append(T(russian, ", ", ", за ")).Append(Lead(desyncTick - first.Tick, russian))
-                .Append(sessionEnd ? T(russian, " before the session ended. ", " до конца сессии. ")
-                    : T(russian, " before the game noticed. ", " до того, как игра заметила. "));
+            text.Append(strings.Format(
+                sessionEnd ? "Trace.HeadlineBeforeSessionEnd" : "Trace.HeadlineBeforeDesync",
+                first.Tick, Lead(desyncTick - first.Tick, strings)));
             // The log gets what happened and, if there is one, the likely cause; cause.txt has the rest.
-            List<string> lines = Conclude(first, verdict, host: null, client: null, hostName, clientName, russian);
+            List<string> lines = Conclude(first, verdict, host: null, client: null, hostName, clientName, strings, out int causeLine);
             for (int i = 0; i < lines.Count; i++)
             {
-                if (i < 2 || lines[i].StartsWith(LikelyCauseEnglish, StringComparison.Ordinal) || lines[i].StartsWith(LikelyCauseRussian, StringComparison.Ordinal))
+                if (i < 2 || i == causeLine)
                 {
                     text.Append(i > 0 ? " | " : string.Empty).Append(lines[i]);
                 }
@@ -96,81 +87,67 @@ namespace SyncGuard.Logic
         }
 
         public static string Render(
-            TraceVerdict verdict, TraceJournal host, TraceJournal client, string hostName, string clientName, int desyncTick, bool russian,
+            TraceVerdict verdict, TraceJournal host, TraceJournal client, string hostName, string clientName, int desyncTick, Translations strings,
             bool sessionEnd = false)
         {
             var text = new StringBuilder();
             if (sessionEnd)
             {
-                text.Append(T(russian, "EVENT JOURNALS UP TO THE END OF THE SESSION", "ЖУРНАЛЫ СОБЫТИЙ ДО КОНЦА СЕССИИ")).Append('\n');
-                text.Append(T(russian, "The session ended around tick ", "Сессия закончилась около тика ")).Append(desyncTick).Append(".\n");
+                text.Append(strings.Get("Trace.SessionEndTitle")).Append('\n');
+                text.Append(strings.Format("Trace.SessionEndTick", desyncTick));
             }
             else
             {
-                text.Append(T(russian, "CAUSE OF THE DESYNC", "ПРИЧИНА ДЕСИНКА")).Append('\n');
-                text.Append(T(russian, "The game noticed the desync at tick ", "Игра заметила десинк на тике ")).Append(desyncTick).Append(".\n");
+                text.Append(strings.Get("Trace.DesyncTitle")).Append('\n');
+                text.Append(strings.Format("Trace.DesyncTick", desyncTick));
             }
-            text.Append(T(russian, "Host: ", "Хост: ")).Append(hostName).Append(T(russian, ", events recorded: ", ", записано событий: "))
-                .Append(host.Events.Count).Append(". ").Append(host.Note).Append('\n');
-            text.Append(T(russian, "Client: ", "Клиент: ")).Append(clientName).Append(T(russian, ", events recorded: ", ", записано событий: "))
-                .Append(client.Events.Count).Append(". ").Append(client.Note).Append('\n');
-            AppendErrors(text, host, hostName, russian);
-            AppendErrors(text, client, clientName, russian);
+            text.Append(strings.Format("Trace.HostEvents", hostName, host.Events.Count, host.Note));
+            text.Append(strings.Format("Trace.ClientEvents", clientName, client.Events.Count, client.Note));
+            AppendErrors(text, host, hostName, strings);
+            AppendErrors(text, client, clientName, strings);
             if (host.Version != client.Version)
             {
-                text.Append(T(
-                    russian,
-                    "WARNING: the two machines run different versions of the mod (" + host.Version + " and " + client.Version
-                        + "). The versions may record events differently, so differences below may come from that.\n",
-                    "ВНИМАНИЕ: на машинах разные версии мода (" + host.Version + " и " + client.Version
-                        + "). Версии могут записывать события по-разному, так что расхождения ниже могут быть из-за этого.\n"));
+                text.Append(strings.Format("Trace.VersionMismatch", host.Version, client.Version));
             }
 
             if (!verdict.Comparable)
             {
-                text.Append('\n').Append(T(russian, "The journals could not be compared: ", "Журналы не удалось сравнить: "))
-                    .Append(verdict.Problem).Append('\n');
+                text.Append('\n').Append(strings.Format("Trace.ComparisonFailed", verdict.Problem));
                 return text.ToString();
             }
 
-            text.Append(T(russian, "Compared: ticks ", "Сравнены тики ")).Append(verdict.FromTick).Append("..").Append(verdict.ToTick)
-                .Append(T(russian, " (events inside the game's own update, in order).\n", " (события внутри обновления самой игры, по порядку).\n"));
+            text.Append(strings.Format("Trace.ComparedRange", verdict.FromTick, verdict.ToTick));
 
             if (verdict.FirstTick < 0)
             {
-                text.Append('\n').Append(T(
-                    russian,
-                    "1. NO DIFFERENCE IN THE SIMULATION\n   Every recorded roll, id, buff, stat modifier, spawn and command is the same on both machines.\n   The divergence is in something the recorder does not see, or it came from outside the simulation: see section 3.\n",
-                    "1. В ХОДЕ СИМУЛЯЦИИ РАСХОЖДЕНИЙ НЕТ\n   Все записанные броски, идентификаторы, баффы, модификаторы характеристик, появления объектов и команды на обеих машинах одинаковы.\n   Расхождение в том, чего журнал не видит, либо пришло извне симуляции: см. раздел 3.\n"));
+                text.Append('\n').Append(strings.Get("Trace.SimulationMatches"));
             }
             else
             {
                 TickDifference first = verdict.Differences[0];
-                text.Append('\n').Append(T(russian, "1. FIRST DIFFERENCE IN THE SIMULATION: tick ", "1. ПЕРВОЕ РАСХОЖДЕНИЕ В ХОДЕ СИМУЛЯЦИИ: тик "))
-                    .Append(first.Tick).Append(T(russian, ", ", ", за ")).Append(Lead(desyncTick - first.Tick, russian))
-                    .Append(sessionEnd ? T(russian, " before the session ended\n", " до конца сессии\n")
-                        : T(russian, " before the game noticed\n", " до того, как игра заметила\n"));
+                text.Append('\n').Append(strings.Format(
+                    sessionEnd ? "Trace.FirstDifferenceBeforeSessionEnd" : "Trace.FirstDifferenceBeforeDesync",
+                    first.Tick, Lead(desyncTick - first.Tick, strings)));
                 if (first.Loading)
                 {
-                    text.Append(T(russian, "   (this tick was a load; its events are matched without regard to order)\n",
-                        "   (на этом тике шла загрузка; события сопоставлены без учёта порядка)\n"));
+                    text.Append(strings.Get("Trace.LoadingTick"));
                 }
 
                 text.Append('\n');
-                foreach (string line in Conclude(first, verdict, host, client, hostName, clientName, russian))
+                foreach (string line in Conclude(first, verdict, host, client, hostName, clientName, strings, out _))
                 {
                     text.Append("   ").Append(line).Append('\n');
                 }
 
-                AppendOnly(text, first.OnlyHost, host, hostName, russian);
-                AppendOnly(text, first.OnlyClient, client, clientName, russian);
-                AppendTick(text, first.HostTick, first.OnlyHost, first.ClientTick, hostName, first.Tick, russian);
-                AppendTick(text, first.ClientTick, first.OnlyClient, first.HostTick, clientName, first.Tick, russian);
+                AppendOnly(text, first.OnlyHost, host, hostName, strings);
+                AppendOnly(text, first.OnlyClient, client, clientName, strings);
+                AppendTick(text, first.HostTick, first.OnlyHost, first.ClientTick, hostName, first.Tick, strings);
+                AppendTick(text, first.ClientTick, first.OnlyClient, first.HostTick, clientName, first.Tick, strings);
 
-                text.Append('\n').Append(T(russian, "2. THE LAST THINGS BOTH MACHINES AGREED ON\n", "2. ПОСЛЕДНЕЕ, ЧТО СОВПАДАЛО НА ОБЕИХ МАШИНАХ\n"));
+                text.Append('\n').Append(strings.Get("Trace.LastMatchingEvents"));
                 if (verdict.Before.Count == 0)
                 {
-                    text.Append(T(russian, "   (nothing recorded before that tick)\n", "   (до этого тика ничего не записано)\n"));
+                    text.Append(strings.Get("Trace.NoEarlierEvents"));
                 }
 
                 foreach (TraceEvent item in verdict.Before)
@@ -179,28 +156,23 @@ namespace SyncGuard.Logic
                 }
             }
 
-            text.Append('\n').Append(T(
-                russian,
-                "3. SHARED STATE CHANGED OUTSIDE THE SIMULATION, ON ONE MACHINE ONLY (the minute before)\n   The simulation never does this: it is interface code, per-frame code or another mod. A change that one machine\n   made and the other did not is where a desync usually starts.\n",
-                "3. ОБЩЕЕ СОСТОЯНИЕ МЕНЯЛОСЬ ВНЕ СИМУЛЯЦИИ, ТОЛЬКО НА ОДНОЙ МАШИНЕ (за минуту до этого)\n   Сама симуляция так не делает: это код интерфейса, покадровый код или другой мод. Изменение, которое сделала одна\n   машина и не сделала другая, — то место, где десинк чаще всего начинается.\n"));
-            AppendSuspects(text, verdict.HostSuspects, host, hostName, russian);
-            AppendSuspects(text, verdict.ClientSuspects, client, clientName, russian);
+            text.Append('\n').Append(strings.Get("Trace.OutsideSimulation"));
+            AppendSuspects(text, verdict.HostSuspects, host, hostName, strings);
+            AppendSuspects(text, verdict.ClientSuspects, client, clientName, strings);
             if (verdict.SuspectsOnBoth > 0)
             {
-                text.Append('\n').Append(T(russian, "   Left out: ", "   Не показаны: ")).Append(verdict.SuspectsOnBoth)
-                    .Append(T(russian, " such changes that both machines made alike.\n", " таких изменений, которые обе машины сделали одинаково.\n"));
+                text.Append('\n').Append(strings.Format("Trace.MatchingChangesOmitted", verdict.SuspectsOnBoth));
             }
 
             if (verdict.Differences.Count > 1)
             {
-                text.Append('\n').Append(T(russian, "4. WHAT FOLLOWED: ticks that differ in all: ", "4. ЧТО БЫЛО ДАЛЬШЕ: всего расходится тиков: "))
-                    .Append(verdict.DifferingTicks).Append(T(russian, "; the next ones:\n", "; следующие:\n"));
+                text.Append('\n').Append(strings.Format("Trace.FollowingDifferences", verdict.DifferingTicks));
                 for (int i = 1; i < verdict.Differences.Count; i++)
                 {
                     TickDifference next = verdict.Differences[i];
-                    text.Append(T(russian, "   tick ", "   тик ")).Append(next.Tick).Append('\n');
-                    AppendOnly(text, next.OnlyHost, host, hostName, russian);
-                    AppendOnly(text, next.OnlyClient, client, clientName, russian);
+                    text.Append(strings.Format("Trace.SubsequentTick", next.Tick));
+                    AppendOnly(text, next.OnlyHost, host, hostName, strings);
+                    AppendOnly(text, next.OnlyClient, client, clientName, strings);
                 }
             }
 
@@ -208,30 +180,25 @@ namespace SyncGuard.Logic
         }
 
         // A journal with holes in it must say so: what it could not record cannot be compared.
-        private static void AppendErrors(StringBuilder text, TraceJournal journal, string name, bool russian)
+        private static void AppendErrors(StringBuilder text, TraceJournal journal, string name, Translations strings)
         {
             if (journal.Errors.Count == 0)
             {
                 return;
             }
 
-            text.Append(T(russian, "The recorder of ", "Журнал машины ")).Append(name)
-                .Append(T(russian, " could not write down some events:\n", " не смог записать часть событий:\n"));
+            text.Append(strings.Format("Trace.RecordingErrors", name));
             foreach (string error in journal.Errors)
             {
                 text.Append("   ").Append(error).Append('\n');
             }
         }
-        private static string Lead(int ticks, bool russian)
+
+        private static string Lead(int ticks, Translations strings)
         {
             ticks = Math.Max(0, ticks);
             string seconds = (ticks * SecondsPerTick).ToString("0.#", CultureInfo.InvariantCulture);
-            return ticks + T(russian, " ticks (", " тиков (") + seconds + T(russian, " s)", " с)");
-        }
-
-        private static string T(bool russian, string english, string russianText)
-        {
-            return russian ? russianText : english;
+            return strings.Format("Trace.LeadTime", ticks, seconds);
         }
     }
 }

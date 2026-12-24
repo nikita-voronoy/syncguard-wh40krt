@@ -6,6 +6,7 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
+using SyncGuard.Logic;
 
 namespace SyncGuard.Setup
 {
@@ -32,8 +33,12 @@ namespace SyncGuard.Setup
         private const int Failed = 1;
         private const int Cancelled = 2;
 
+        // The standalone installer runs before the game and uses the Windows UI language.
+        private static readonly Translations Text = Translations.For(
+            string.Equals(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, "ru", StringComparison.OrdinalIgnoreCase)
+                ? "ruRU" : "enGB");
+
         private static bool _quiet;
-        private static bool _russian;
 
         // What the command line said about taking newer versions from other players; null: it said nothing.
         private static bool? _acceptUpdates;
@@ -78,7 +83,6 @@ namespace SyncGuard.Setup
                 }
             }
 
-            _russian = string.Equals(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, "ru", StringComparison.OrdinalIgnoreCase);
             try
             {
                 if (!_quiet)
@@ -89,13 +93,13 @@ namespace SyncGuard.Setup
                 // A mistyped option must not turn "remove" into "install".
                 if (unknown != null)
                 {
-                    Say(T("Unknown option: ", "Неизвестный параметр: ") + unknown + "\n\n" + Usage(), MessageBoxIcon.Warning);
+                    Say(Text.Format("Setup.UnknownOption", unknown, Text.Get("Setup.Usage")), MessageBoxIcon.Warning);
                     return Failed;
                 }
 
                 if (help)
                 {
-                    Say(Usage(), MessageBoxIcon.Information);
+                    Say(Text.Get("Setup.Usage"), MessageBoxIcon.Information);
                     return Done;
                 }
 
@@ -103,7 +107,7 @@ namespace SyncGuard.Setup
             }
             catch (Exception e)
             {
-                Say(T("It did not work:\n\n", "Не получилось:\n\n") + e.Message, MessageBoxIcon.Error);
+                Say(Text.Format("Setup.Failed", e.Message), MessageBoxIcon.Error);
                 return Failed;
             }
         }
@@ -115,13 +119,7 @@ namespace SyncGuard.Setup
                 : customGameData;
             if (!Directory.Exists(gameData))
             {
-                Say(
-                    T(
-                        "The game's data folder was not found:\n\n" + gameData
-                            + "\n\nStart Warhammer 40,000: Rogue Trader on this computer once, close it and run this installer again.",
-                        "Не найдена папка с данными игры:\n\n" + gameData
-                            + "\n\nЗапустите Warhammer 40,000: Rogue Trader на этом компьютере хотя бы один раз, закройте игру и снова запустите установщик."),
-                    MessageBoxIcon.Warning);
+                Say(Text.Format("Setup.GameDataMissing", gameData), MessageBoxIcon.Warning);
                 return Failed;
             }
 
@@ -131,18 +129,14 @@ namespace SyncGuard.Setup
 
             if (uninstall && installed == null)
             {
-                Say(T("SyncGuard is not installed, there is nothing to remove.", "SyncGuard не установлен, удалять нечего."), MessageBoxIcon.Information);
+                Say(Text.Get("Setup.NothingToRemove"), MessageBoxIcon.Information);
                 return Done;
             }
 
             if (!uninstall && installed != null && !_quiet)
             {
                 DialogResult choice = MessageBox.Show(
-                    T(
-                        "SyncGuard " + installed + " is already installed.\n\nYes: install version " + version
-                            + " over it\nNo: remove SyncGuard\nCancel: change nothing",
-                        "SyncGuard " + installed + " уже установлен.\n\nДа: поставить поверх версию " + version
-                            + "\nНет: удалить SyncGuard\nОтмена: ничего не менять"),
+                    Text.Format("Setup.ExistingInstallation", installed, version),
                     Title,
                     MessageBoxButtons.YesNoCancel,
                     MessageBoxIcon.Question);
@@ -165,12 +159,10 @@ namespace SyncGuard.Setup
             if (uninstall)
             {
                 List<string> leftover = InstallerCore.Uninstall(target);
-                string removed = T("SyncGuard has been removed.", "SyncGuard удалён.");
+                string removed = Text.Get("Setup.Removed");
                 if (leftover.Count > 0)
                 {
-                    removed += T(
-                        "\n\nThe folder still holds files that are not part of the mod, so it was kept:\n\n",
-                        "\n\nВ папке остались файлы, которые к моду не относятся, поэтому она не удалена:\n\n") + target;
+                    removed = Text.Format("Setup.FolderKept", removed, target);
                 }
 
                 Say(removed, MessageBoxIcon.Information);
@@ -183,15 +175,7 @@ namespace SyncGuard.Setup
             if (accept == null && !_quiet && InstallerCore.AcceptsUpdates(target) != true)
             {
                 accept = MessageBox.Show(
-                    T(
-                        "Let SyncGuard update itself from the player you play with?\n\n"
-                            + "When that player has a newer version, their copy of the mod sends it to yours in the lobby, and yours installs it. "
-                            + "A version is accepted only if it is signed with the mod author's key and is newer than the one installed.\n\n"
-                            + "Yes: update automatically\nNo: update by hand, as now",
-                        "Разрешить SyncGuard обновляться от игрока, с которым вы играете?\n\n"
-                            + "Когда у него версия новее, его копия мода в лобби передаёт её вашей, и ваша её ставит. "
-                            + "Версия принимается, только если она подписана ключом автора мода и новее установленной.\n\n"
-                            + "Да: обновляться автоматически\nНет: обновлять вручную, как сейчас"),
+                    Text.Get("Setup.AllowPeerUpdates"),
                     Title,
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question,
@@ -230,35 +214,21 @@ namespace SyncGuard.Setup
             string headline;
             if (installed == null)
             {
-                headline = T("SyncGuard " + version + " is installed.", "SyncGuard " + version + " установлен.");
+                headline = Text.Format("Setup.Installed", version);
             }
             else if (installed == version)
             {
-                headline = T("SyncGuard " + version + " is installed again.", "SyncGuard " + version + " установлен заново.");
+                headline = Text.Format("Setup.Reinstalled", version);
             }
             else
             {
-                headline = T(
-                    "SyncGuard is updated from version " + installed + " to " + version + ".",
-                    "SyncGuard обновлён с версии " + installed + " до " + version + ".");
+                headline = Text.Format("Setup.Updated", installed, version);
             }
 
             string when = whileRunning
-                ? T(
-                    "The game is running: the mod loads the new version by itself, without a restart. It does so within a few seconds, or, if you are in a co-op room, as soon as you leave it.",
-                    "Игра запущена: мод сам загрузит новую версию, без перезапуска. Это занимает несколько секунд; если вы в кооперативной комнате, он сделает это, как только вы из неё выйдете.")
-                : T(
-                    "The mod switches itself on the next time the game starts.",
-                    "Мод включится сам при следующем запуске игры.");
-            Say(
-                headline + T(
-                    "\n\nMod folder:\n" + target + "\n\n" + when
-                        + " There is nothing to set up, and nothing to see in the game."
-                        + "\n\nIts fixes work only when every player of the session has the mod.",
-                    "\n\nПапка мода:\n" + target + "\n\n" + when
-                        + " Настраивать ничего не нужно, в самой игре он не виден."
-                        + "\n\nИсправления работают, только когда мод стоит у всех игроков сессии."),
-                MessageBoxIcon.Information);
+                ? Text.Get("Setup.ReloadWhileRunning")
+                : Text.Get("Setup.NextLaunch");
+            Say(Text.Format("Setup.InstallationSummary", headline, target, when), MessageBoxIcon.Information);
             return Done;
         }
 
@@ -269,11 +239,11 @@ namespace SyncGuard.Setup
             {
                 if (_quiet)
                 {
-                    throw new InvalidOperationException(T("The game is running. Close it first.", "Игра запущена. Сначала закройте её."));
+                    throw new InvalidOperationException(Text.Get("Setup.GameRunning"));
                 }
 
                 DialogResult choice = MessageBox.Show(
-                    T("The game is running. Close it, then press Retry.", "Игра запущена. Закройте её и нажмите «Повтор»."),
+                    Text.Get("Setup.CloseGameAndRetry"),
                     Title,
                     MessageBoxButtons.RetryCancel,
                     MessageBoxIcon.Warning);
@@ -310,7 +280,7 @@ namespace SyncGuard.Setup
             byte[]? content = TryReadPayload(name);
             if (content == null)
             {
-                throw new InvalidOperationException("The installer is incomplete: " + name + " is missing.");
+                throw new InvalidOperationException(Text.Format("Setup.MissingPayload", name));
             }
 
             return content;
@@ -333,23 +303,6 @@ namespace SyncGuard.Setup
             }
         }
 
-        private static string Usage()
-        {
-            return T(
-                "SyncGuard-Setup.exe [/uninstall] [/quiet] [/autoupdate | /noautoupdate] [/dir=<game data folder>]\n\n"
-                    + "Without options: installs or updates the mod.\n"
-                    + "/uninstall: removes it.\n"
-                    + "/quiet: shows no windows.\n"
-                    + "/autoupdate, /noautoupdate: whether the mod may take newer versions from other players (without either, /quiet leaves that as it is).\n"
-                    + "/dir: the folder \"Warhammer 40000 Rogue Trader\" under AppData\\LocalLow\\Owlcat Games, if it is somewhere else.",
-                "SyncGuard-Setup.exe [/uninstall] [/quiet] [/autoupdate | /noautoupdate] [/dir=<папка данных игры>]\n\n"
-                    + "Без параметров: ставит или обновляет мод.\n"
-                    + "/uninstall: удаляет его.\n"
-                    + "/quiet: не показывает окон.\n"
-                    + "/autoupdate, /noautoupdate: можно ли моду принимать новые версии от других игроков (без них /quiet это не меняет).\n"
-                    + "/dir: папка «Warhammer 40000 Rogue Trader» из AppData\\LocalLow\\Owlcat Games, если она лежит в другом месте.");
-        }
-
         private static bool IsSwitch(string arg, string name)
         {
             return string.Equals(arg, "/" + name, StringComparison.OrdinalIgnoreCase)
@@ -367,11 +320,6 @@ namespace SyncGuard.Setup
 
             TextWriter stream = icon == MessageBoxIcon.Information ? Console.Out : Console.Error;
             stream.WriteLine(message);
-        }
-
-        private static string T(string english, string russian)
-        {
-            return _russian ? russian : english;
         }
     }
 }

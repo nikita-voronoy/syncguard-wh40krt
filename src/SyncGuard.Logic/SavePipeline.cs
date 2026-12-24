@@ -27,9 +27,10 @@ namespace SyncGuard.Logic
         ///
         /// A package is made even when it comes out no smaller than the game's own payload (a first
         /// transfer packed with deflate is the same size): it is what leaves both sides with a base
-        /// for the next one. Null, with nothing kept, only if it would be noticeably larger.
+        /// for the next one. Nothing is kept if it would be noticeably larger or exceed the
+        /// caller's wire budget (a shared save can retry with fewer pictures).
         /// </summary>
-        public static SavePackResult? Prepare(ArraySegment<byte> payload, SaveStore store, IList<SaveHoldings> others, ISaveCodec codec, Func<byte, ISaveCodec> codecs)
+        public static SavePackResult? Prepare(ArraySegment<byte> payload, SaveStore store, IList<SaveHoldings> others, ISaveCodec codec, Func<byte, ISaveCodec> codecs, int maxPackageBytes = int.MaxValue)
         {
             SavePackResult packed;
             using (var archive = new ZipArchive(new MemoryStream(payload.Array!, payload.Offset, payload.Count, false), ZipArchiveMode.Read))
@@ -37,7 +38,7 @@ namespace SyncGuard.Logic
                 packed = SaveExchange.Pack(Files(archive), KeptHere(store, archive), HeldByAll(others), codec, codecs);
             }
 
-            if (packed.Package.Length > payload.Count + payload.Count / 100 + 512)
+            if (packed.Package.Length > maxPackageBytes || packed.Package.Length > payload.Count + payload.Count / 100 + 512)
             {
                 return null;
             }

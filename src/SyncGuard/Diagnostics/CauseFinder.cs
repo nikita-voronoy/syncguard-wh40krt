@@ -131,7 +131,8 @@ namespace SyncGuard.Diagnostics
         public static string Receive(string folder, string senderName, int tick, byte[] packed)
         {
             string clientPath = Path.Combine(folder, "from_" + ReportWriter.SafeName(senderName) + "_trace.txt");
-            string hostName = L10n.T("host", "хост");
+            var strings = L10n.Current;
+            string hostName = strings.Get("Report.Host");
             foreach (PlayerRef player in SessionWatcher.Snapshot)
             {
                 if (player.IsLocal)
@@ -140,8 +141,7 @@ namespace SyncGuard.Diagnostics
                 }
             }
 
-            bool russian = L10n.Russian;
-            Run(() => Say(Compare(folder, clientPath, packed, hostName, senderName, tick, russian)));
+            Run(() => Say(Compare(folder, clientPath, packed, hostName, senderName, tick, strings)));
             return clientPath;
         }
 
@@ -248,7 +248,7 @@ namespace SyncGuard.Diagnostics
         }
 
         // Worker thread: files and plain data only.
-        private static string Compare(string folder, string clientPath, byte[] packed, string hostName, string clientName, int tick, bool russian)
+        private static string Compare(string folder, string clientPath, byte[] packed, string hostName, string clientName, int tick, Translations strings)
         {
             string? clientText = TraceCodec.Decompress(packed, MaxJournalBytes);
             if (clientText == null)
@@ -272,7 +272,7 @@ namespace SyncGuard.Diagnostics
             }
 
             TraceVerdict verdict = TraceCompare.Run(host, client);
-            string rendered = TraceReport.Render(verdict, host, client, hostName, clientName, tick, russian);
+            string rendered = TraceReport.Render(verdict, host, client, hostName, clientName, tick, strings);
             string path = Path.Combine(folder, "cause.txt");
             bool hasDivergence = verdict.FirstTick >= 0 || verdict.HostSuspects.Count > 0 || verdict.ClientSuspects.Count > 0;
             bool writePrimary;
@@ -302,7 +302,7 @@ namespace SyncGuard.Diagnostics
                 }
             }
 
-            return "[Cause] " + TraceReport.Headline(verdict, hostName, clientName, tick, russian) + "\n  " + path;
+            return "[Cause] " + TraceReport.Headline(verdict, hostName, clientName, tick, strings) + "\n  " + path;
         }
     }
 }

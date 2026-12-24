@@ -51,45 +51,24 @@ namespace SyncGuard
             modEntry.Info.Version = Version;
             RefreshGameModVersion(modEntry.Info.Id, Version);
             Log.Init(modEntry.Logger);
+            SettingsMenu.Bind(modEntry);
             try
             {
-                Settings = UnityModManager.ModSettings.Load<Settings>(modEntry);
+                Settings = Settings.Read(modEntry);
             }
             catch (Exception e)
             {
-                Log.Warn("Settings could not be read, using defaults: " + e.Message);
                 Settings = new Settings();
+                SettingsMenu.ReadOnly(modEntry);
+                Log.Error("Cannot read Settings.xml. Keeping the file unchanged and using defaults until restart", e);
             }
 
             Log.Verbose = Settings.Verbose;
-            if (Settings.SettingsRevision < 1)
+            if (Settings.Upgrade())
             {
-                // 0.6.13: the user asked for automatic resync; files written by earlier versions say false.
-                Settings.AutoResync = true;
-                Settings.ShareSaves = true;
-                Settings.SettingsRevision = 1;
-                try
-                {
-                    Settings.Save(modEntry);
-                }
-                catch (Exception)
-                {
-                    // Written again the next time the settings are saved.
-                }
-            }
-            try
-            {
-                if (!File.Exists(Path.Combine(modEntry.Path, "Settings.xml")))
-                {
-                    Settings.Save(modEntry);
-                }
-            }
-            catch (Exception e)
-            {
-                Log.Debug("Could not write the default settings file: " + e.Message);
+                SettingsMenu.SaveChanges(modEntry);
             }
 
-            // No OnGUI: the mod has nothing for the player to look at or to operate.
             modEntry.OnToggle = OnToggle;
             modEntry.OnUpdate = OnUpdate;
             modEntry.OnUnload = OnUnload;
@@ -123,6 +102,15 @@ namespace SyncGuard
             if (enable == _active)
             {
                 return true;
+            }
+
+            // UMM may reload the mod in the lobby. During play or reconnecting, removing
+            // negotiated patches on just this machine would change the simulation.
+            if (!enable && (Rejoin.Reconnecting || (GameApi.InRoom
+                && GameApi.NetState != Kingmaker.Networking.NetGameFsm.NetGame.State.InLobby)))
+            {
+                Log.Warn("Leave the co-op session before disabling SyncGuard.");
+                return false;
             }
 
             _active = enable;
@@ -188,7 +176,7 @@ namespace SyncGuard
                     string from = ReloadedFrom;
                     ReloadedFrom = null;
                     Log.Info("SyncGuard " + Version + " was loaded without restarting the game (it replaced " + from + ").");
-                    HotReload.Notice(L10n.T("SyncGuard updated without a restart: ", "SyncGuard обновлён без перезапуска: ") + from + " -> " + Version);
+                    HotReload.Notice(L10n.Current.Format("HotReload.Updated", from, Version));
                     RefreshLobbyModList();
                 }
 

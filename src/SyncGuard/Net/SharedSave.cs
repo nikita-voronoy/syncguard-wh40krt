@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using HarmonyLib;
 using Kingmaker;
 using Kingmaker.EntitySystem.Persistence;
@@ -25,7 +26,7 @@ namespace SyncGuard.Net
     ///
     /// This sends every such save, once it is written, to the other players who run this mod,
     /// the same way the session save travels (the difference against what they keep, packed
-    /// with Brotli: typically a few hundred kilobytes), slowly enough not to get in the game's
+    /// with Brotli, plus the save previews), slowly enough not to get in the game's
     /// way. Each of them keeps it in its own Saved Games as a manual save named after the
     /// player it came from, "Name: save name". The newest one from each player and slot
     /// replaces the one before, so the folder does not fill up.
@@ -56,11 +57,12 @@ namespace SyncGuard.Net
         private static readonly FileAssembler Assembler = new FileAssembler(MaxSaveBytes);
         private static int _transfer = Environment.TickCount & 0xffff;
         private static int _roomEpoch;
-        private static int _receivingWorkers;
+        private static Task _receiving = Task.CompletedTask;
+        private static bool _captureWritten;
         private static volatile bool _busy;
         private static bool _installed;
 
-        public static bool Busy => _busy || Outgoing.Count > 0 || Volatile.Read(ref _receivingWorkers) > 0;
+        public static bool Busy => _busy || Outgoing.Count > 0 || !_receiving.IsCompleted;
 
         public static bool Offered => _installed && Main.Settings.ShareSaves && SaveTransfer.CanShare;
 
@@ -93,6 +95,7 @@ namespace SyncGuard.Net
             Interlocked.Increment(ref _roomEpoch);
             lock (Written)
             {
+                _captureWritten = false;
                 Written.Clear();
             }
 
@@ -114,7 +117,11 @@ namespace SyncGuard.Net
                 {
                     lock (Written)
                     {
-                        Written.Add(saveInfo);
+                        // This callback is also installed in solo play and runs off the game thread.
+                        if (_captureWritten)
+                        {
+                            Written.Add(saveInfo);
+                        }
                     }
                 }
             }
@@ -144,6 +151,23 @@ namespace SyncGuard.Net
                 }
             }
 
+            bool playing = Offered && GameApi.IsPlaying && !OnlyOneSave();
+            SaveInfo? next = null;
+            lock (Written)
+            {
+                _captureWritten = playing;
+                if (!playing)
+                {
+                    return;
+                }
+
+                if (!_busy && Written.Count > 0)
+                {
+                    next = Written[0];
+                    Written.RemoveAt(0);
+                }
+            }
+
             for (int i = 0; i < PartsPerPoll && Outgoing.Count > 0 && LineIsFree(); i++)
             {
                 KeyValuePair<int, byte[]> part = Outgoing[0];
@@ -155,17 +179,7 @@ namespace SyncGuard.Net
                 Outgoing.RemoveAt(0);
             }
 
-            SaveInfo? next = null;
-            lock (Written)
-            {
-                if (!_busy && Written.Count > 0)
-                {
-                    next = Written[0];
-                    Written.RemoveAt(0);
-                }
-            }
-
-            if (next == null || !Offered || !GameApi.IsPlaying || OnlyOneSave())
+            if (next == null)
             {
                 return;
             }
@@ -215,23 +229,30 @@ namespace SyncGuard.Net
         private static void Prepare(SaveInfo save, string path, string meta, int transfer, int epoch, List<int> targets, List<SaveHoldings> holdings, bool brotli)
         {
             ArraySegment<byte> payload;
+            SharedSaveArchive pictures;
             using (save.GetReadScope())
+            using (var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var source = new ZipArchive(stream, ZipArchiveMode.Read))
             {
-                // The game's own payload of this save: its files without screenshots, the fog of war reduced.
+                // Keep the slot open throughout both reads, even if a quicksave rotates.
                 payload = SavePacker.RepackSaveToSend(path, null, false);
+                pictures = SharedSaveArchive.Read(source);
             }
 
-            SavePackResult? packed = SaveTransfer.PackShared(payload, holdings, brotli);
-            byte[] data = packed != null ? packed.Package : Copy(payload);
-            byte[] head = Encoding.UTF8.GetBytes(meta + "\n");
-            var content = new byte[head.Length + data.Length];
-            Buffer.BlockCopy(head, 0, content, 0, head.Length);
-            Buffer.BlockCopy(data, 0, content, head.Length, data.Length);
+            byte[] content = pictures.Prepare(payload, meta, MaxSaveBytes,
+                (zip, budget) => SaveTransfer.PackShared(zip, holdings, brotli, budget), out string previews);
             List<byte[]> parts = FileCodec.Encode(0, FileKind.SharedSave, transfer, content);
 
             OnMain(() =>
             {
                 if (epoch != Volatile.Read(ref _roomEpoch))
+                {
+                    return;
+                }
+
+                // A peer may have left while the worker was packing a large save.
+                targets.RemoveAll(actor => !PeerRegistry.Has(actor, Feature));
+                if (targets.Count == 0)
                 {
                     return;
                 }
@@ -245,8 +266,8 @@ namespace SyncGuard.Net
                 }
 
                 Log.Info("[" + Feature + "] the save '" + meta.Substring(meta.IndexOf('\t') + 1) + "' goes to the other players to keep: "
-                    + (data.Length / 1024) + " KB" + (packed != null ? " (a difference against what they keep, of " + (payload.Count / 1024) + " KB)" : string.Empty)
-                    + ", at most " + Math.Max(1, parts.Count / (PartsPerPoll * 2)) + " s in the background, longer when the line is busy.");
+                    + (content.Length / 1024) + " KB, " + previews + ", at least "
+                    + Math.Max(1, parts.Count * targets.Count / (PartsPerPoll * 2)) + " s in the background, longer when the line is busy.");
             });
         }
 
@@ -269,30 +290,19 @@ namespace SyncGuard.Net
             }
 
             string sender = NameOf(actor);
-            Interlocked.Increment(ref _receivingWorkers);
-            try
+            // Messages arrive on the main thread. Finish writes in arrival order so a
+            // slow previous quicksave cannot overwrite the newer slot and its pictures.
+            _receiving = _receiving.ContinueWith(_ =>
             {
-                ThreadPool.QueueUserWorkItem(_ =>
+                try
                 {
-                    try
-                    {
-                        Keep(sender, file.Content);
-                    }
-                    catch (Exception e)
-                    {
-                        OnMain(() => Log.Warn("[" + Feature + "] a save from " + sender + " could not be kept (" + e.GetType().Name + ": " + e.Message + ")."));
-                    }
-                    finally
-                    {
-                        Interlocked.Decrement(ref _receivingWorkers);
-                    }
-                });
-            }
-            catch
-            {
-                Interlocked.Decrement(ref _receivingWorkers);
-                throw;
-            }
+                    Keep(sender, file.Content);
+                }
+                catch (Exception e)
+                {
+                    OnMain(() => Log.Warn("[" + Feature + "] a save from " + sender + " could not be kept (" + e.GetType().Name + ": " + e.Message + ")."));
+                }
+            }, TaskScheduler.Default);
         }
 
         // On a worker thread.
@@ -316,29 +326,7 @@ namespace SyncGuard.Net
 
             Directory.CreateDirectory(SaveManager.SavePath);
             string file = Path.Combine(SaveManager.SavePath, "Shared_" + FileSafe(sender) + "_" + FileSafe(kind == "quick" ? "quick_" + name : name) + ".zks");
-            string temp = file + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".part";
-            File.WriteAllBytes(temp, save);
-            try
-            {
-                if (File.Exists(file))
-                {
-                    File.Delete(file);
-                }
-
-                File.Move(temp, file);
-            }
-            catch (IOException)
-            {
-                try
-                {
-                    File.Delete(temp);
-                }
-                catch (Exception)
-                {
-                }
-
-                throw;
-            }
+            SharedSaveArchive.Publish(file, save);
 
             OnMain(() =>
             {
@@ -447,13 +435,6 @@ namespace SyncGuard.Net
 
             result.Append('_').Append(((uint)Fnv.Hash64(text)).ToString("x8", CultureInfo.InvariantCulture));
             return result.ToString();
-        }
-
-        private static byte[] Copy(ArraySegment<byte> segment)
-        {
-            var copy = new byte[segment.Count];
-            Buffer.BlockCopy(segment.Array!, segment.Offset, copy, 0, segment.Count);
-            return copy;
         }
 
         private static void OnMain(Action action)

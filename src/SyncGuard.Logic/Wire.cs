@@ -13,7 +13,7 @@ namespace SyncGuard.Logic
         /// <summary>One part of a file (a report or a log tail) sent to the host.</summary>
         File = 3,
 
-        /// <summary>The host's decision about which fixes are active for the session being loaded.</summary>
+        /// <summary>The save sender's decision about which fixes are active for the session being loaded.</summary>
         FixSet = 4,
 
         /// <summary>Was the list of kept saves in 0.6.6; nothing sends or reads it any more.</summary>

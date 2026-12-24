@@ -39,6 +39,10 @@
   </Target>
 
   <ItemGroup>
+    <EmbeddedResource Include="Localization/*.xml" LogicalName="SyncGuard.Localization.%(Filename).xml" WithCulture="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Game-independent logic, shared as source with the unit tests. -->
     <Compile Include="../SyncGuard.Logic/**/*.cs" LinkBase="Logic" />
 

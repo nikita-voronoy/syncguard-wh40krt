@@ -306,11 +306,9 @@ namespace SyncGuard.Fixes
             _promptedAreaState = areaState;
             _dialogOpen = true;
 
-            string text = L10n.T(
-                "Space battle started. Do you want to fight the battle or take an automatic victory?",
-                "Начался космический бой. Желаете провести бой или одержать автопобеду?");
-            string autoWinLabel = L10n.T("Auto-Victory", "Автопобеда");
-            string fightLabel = L10n.T("Fight", "Провести бой");
+            string text = L10n.Current.Get("SpaceBattle.Prompt");
+            string autoWinLabel = L10n.Current.Get("SpaceBattle.AutoVictory");
+            string fightLabel = L10n.Current.Get("SpaceBattle.Fight");
 
             UIUtility.ShowMessageBox(
                 text,
@@ -360,6 +358,7 @@ namespace SyncGuard.Fixes
             }
             catch (Exception e)
             {
+                _promptedAreaState = null; // Offer the choice again instead of holding the turn forever.
                 Log.Error("[" + Id + "] could not dispatch space-combat choice command", e);
             }
         }

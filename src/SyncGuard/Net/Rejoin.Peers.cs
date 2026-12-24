@@ -106,11 +106,11 @@ namespace SyncGuard.Net
         }
 
         // Not tied to the notice setting of updates: this is the only word the player gets about a game that stands still.
-        private static void Tell(string english, string russian)
+        private static void Tell(string message)
         {
             try
             {
-                UIUtility.SendWarning(L10n.T(english, russian));
+                UIUtility.SendWarning(message);
             }
             catch (Exception)
             {

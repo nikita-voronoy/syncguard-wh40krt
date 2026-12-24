@@ -44,7 +44,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Localization/*.xml" LogicalName="SyncGuard.Localization.%(Filename).xml" WithCulture="false" />
+    <Compile Include="../../src/SyncGuard.Logic/Translations.cs" Link="Logic/Translations.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Reference Include="System" />
+    <Reference Include="System.Xml" />
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>
 

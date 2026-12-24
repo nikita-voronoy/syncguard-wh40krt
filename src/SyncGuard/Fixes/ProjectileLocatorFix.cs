@@ -11,141 +11,80 @@ using SyncGuard.Diagnostics;
 namespace SyncGuard.Fixes
 {
     /// <summary>
-    /// Projectile.BeforeLaunch draws from PFStatefulRandom.Controllers.Projectiles, a
-    /// synchronized stream that also decides projectile speed and therefore the tick on which
-    /// a shot lands. The number of values it draws depends on the target's model:
-    ///
-    ///   Speed = Blueprint.Speed + Projectiles.Range(-SpeedDelta, SpeedDelta);     always one
-    ///   m_TargetLocator = unit.View.ParticlesSnapMap?.GetLocators(group)
-    ///                         .Random(Projectiles)?.Transform;                     one, or none
-    ///
-    /// The list overload of Random draws nothing when the list is null or empty, that is when
-    /// the target's model has no effect locators loaded yet (or lacks them). A starship target
-    /// has the same shape: one extra draw for a hull point if the model provides more than one.
-    /// A machine where the model is not ready draws one value fewer; from then on its stream,
-    /// and with it every later projectile speed, differs.
-    ///
-    /// This fix makes the number of values consumed depend only on what kind of entity the
-    /// target is: two for a unit or a starship, one otherwise. In the normal case, where the
-    /// model is ready, that is exactly what the game does already, so nothing changes; in the
-    /// abnormal case the stream ends up where it would have been.
+    /// In 1.7.2.2549 BeforeLaunch uses Controllers.Projectiles for speed and Visuals.Fx
+    /// for the unit locator (AimEntity ?? Target.Entity). Keep both native. Only the
+    /// starship branch of GetViewTargetPoint still draws from Projectiles for visuals.
+    /// The view may appear after launch, or provide only one hull point. Isolate that
+    /// conditional draw and reserve its slot once per successful starship launch.
     /// </summary>
     internal static class ProjectileLocatorFix
     {
-        public const string Id = "rng.projectile-launch/1";
+        public const string Id = "rng.projectile-launch/2";
 
+        // The overloads alone do not tell us which streams the game consumes.
+        private static readonly Guid ReviewedModule = new Guid("fbec8826-6309-47cd-b032-e97bcf69ae4a");
         private static bool _active;
-        private static int _insideLaunch;
-
-        private struct LaunchState
-        {
-            public bool Taken;
-            public RandState Stream;
-        }
 
         public static bool Install()
         {
-            // private Vector3 Projectile.GetTargetPointForStarship(StarshipEntity starshipTarget)
-            SafePatcher.PrefixAndFinalizer(
-                Id,
-                AccessTools.Method(typeof(Projectile), "GetTargetPointForStarship", new[] { typeof(StarshipEntity) }),
-                AccessTools.Method(typeof(ProjectileLocatorFix), nameof(BeforeStarshipTarget)),
-                AccessTools.Method(typeof(ProjectileLocatorFix), nameof(AfterStarshipTarget)));
+            Guid module = typeof(Projectile).Module.ModuleVersionId;
+            if (module != ReviewedModule)
+            {
+                Log.Warn("[" + Id + "] unreviewed projectile logic (Code.dll " + module
+                    + "); leaving this feature off. Reviewed game: 1.7.2.2549.");
+                return false;
+            }
 
-            // public void Projectile.BeforeLaunch()
+            // Both hooks are necessary. A failed second patch rolls the first one back.
             return SafePatcher.PrefixAndFinalizer(
                 Id,
-                AccessTools.Method(typeof(Projectile), nameof(Projectile.BeforeLaunch)),
-                AccessTools.Method(typeof(ProjectileLocatorFix), nameof(BeforeLaunchPrefix)),
-                AccessTools.Method(typeof(ProjectileLocatorFix), nameof(BeforeLaunchPostfix)));
+                AccessTools.DeclaredMethod(typeof(Projectile), "GetTargetPointForStarship", new[] { typeof(StarshipEntity) }),
+                AccessTools.Method(typeof(ProjectileLocatorFix), nameof(BeforeStarshipTarget)),
+                AccessTools.Method(typeof(ProjectileLocatorFix), nameof(AfterStarshipTarget)))
+                && SafePatcher.Postfix(
+                    Id,
+                    AccessTools.DeclaredMethod(typeof(Projectile), nameof(Projectile.BeforeLaunch), Type.EmptyTypes),
+                    AccessTools.Method(typeof(ProjectileLocatorFix), nameof(AfterLaunch)));
         }
 
         public static void SetActive(bool active)
         {
             _active = active;
-            _insideLaunch = 0;
         }
 
-        private static void BeforeLaunchPrefix(out LaunchState __state)
+        private static void AfterLaunch(Projectile __instance, bool __runOriginal)
         {
-            __state = default;
-            if (!_active)
+            // GetViewTargetPoint uses the actual target even when a separate aim unit is set.
+            if (_active && __runOriginal && __instance.Target?.Entity is StarshipEntity
+                && ContextData<DisableStatefulRandomContext>.Current == null)
+            {
+                _ = PFStatefulRandom.Controllers.Projectiles.uintValue;
+            }
+        }
+
+        // Keep the game's choice of hull point. Undo only the visual helper's use of
+        // Projectiles, even if it throws or the view becomes available on a later tick.
+        private static void BeforeStarshipTarget(UnityEngine.Vector3? ___m_HullHitPos, out RandState? __state)
+        {
+            __state = null;
+            if (!_active || ___m_HullHitPos.HasValue || ContextData<DisableStatefulRandomContext>.Current != null)
             {
                 return;
             }
 
-            __state.Stream = PFStatefulRandom.Controllers.Projectiles.State;
-            __state.Taken = true;
-            _insideLaunch++;
-
-            // The stream is put back and drawn anew below; the event journal gets those draws.
+            __state = PFStatefulRandom.Controllers.Projectiles.State;
             Recorder.Quiet++;
         }
 
-        private static Exception? BeforeLaunchPostfix(Exception? __exception, Projectile __instance, LaunchState __state)
+        private static Exception? AfterStarshipTarget(Exception? __exception, RandState? __state)
         {
-            if (!__state.Taken)
+            if (__state.HasValue)
             {
-                return __exception;
-            }
-
-            if (_insideLaunch > 0)
-            {
-                _insideLaunch--;
-            }
-
-            if (Recorder.Quiet > 0)
-            {
-                Recorder.Quiet--;
-            }
-
-            // Inside the game's own isolation scope nothing was drawn from the stream at all.
-            if (ContextData<DisableStatefulRandomContext>.Current != null)
-            {
-                return __exception;
-            }
-
-            object? target = __instance.Target?.Entity;
-            int values = target is UnitEntity || target is StarshipEntity ? 2 : 1;
-
-            StatefulRandom stream = PFStatefulRandom.Controllers.Projectiles;
-            stream.State = __state.Stream;
-            for (int i = 0; i < values; i++)
-            {
-                _ = stream.uintValue; // advances the stream by exactly one value
-            }
-
-            return __exception;
-        }
-
-        // If StarshipView was not loaded during BeforeLaunch, m_HullHitPos stays null and GetTargetPointForStarship
-        // would draw an extra value on whichever later tick the view finishes loading. Isolate those late draws.
-        private static void BeforeStarshipTarget(out DisableStatefulRandomContext? __state)
-        {
-            __state = null;
-            if (!_active || _insideLaunch > 0)
-            {
-                return;
-            }
-
-            try
-            {
-                __state = ContextData<DisableStatefulRandomContext>.Request();
-            }
-            catch (Exception)
-            {
-                __state = null;
-            }
-        }
-
-        private static Exception? AfterStarshipTarget(Exception? __exception, DisableStatefulRandomContext? __state)
-        {
-            try
-            {
-                __state?.Dispose();
-            }
-            catch (Exception)
-            {
+                PFStatefulRandom.Controllers.Projectiles.State = __state.Value;
+                if (Recorder.Quiet > 0)
+                {
+                    Recorder.Quiet--;
+                }
             }
 
             return __exception;

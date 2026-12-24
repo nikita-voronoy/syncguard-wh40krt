@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<strings>
+  <text key="Setup.UnknownOption">Unknown option: {0}&#10;&#10;{1}</text>
+  <text key="Setup.Failed">It did not work:&#10;&#10;{0}</text>
+  <text key="Setup.GameDataMissing">The game's data folder was not found:&#10;&#10;{0}&#10;&#10;Start Warhammer 40,000: Rogue Trader on this computer once, close it and run this installer again.</text>
+  <text key="Setup.NothingToRemove">SyncGuard is not installed, there is nothing to remove.</text>
+  <text key="Setup.ExistingInstallation">SyncGuard {0} is already installed.&#10;&#10;Yes: install version {1} over it&#10;No: remove SyncGuard&#10;Cancel: change nothing</text>
+  <text key="Setup.Removed">SyncGuard has been removed.</text>
+  <text key="Setup.FolderKept">{0}&#10;&#10;The folder still holds files that are not part of the mod, so it was kept:&#10;&#10;{1}</text>
+  <text key="Setup.AllowPeerUpdates">Let SyncGuard update itself from the player you play with?&#10;&#10;When that player has a newer version, their copy of the mod sends it to yours in the lobby, and yours installs it. A version is accepted only if it is signed with the mod author's key and is newer than the one installed.&#10;&#10;Yes: update automatically&#10;No: update by hand, as now</text>
+  <text key="Setup.Installed">SyncGuard {0} is installed.</text>
+  <text key="Setup.Reinstalled">SyncGuard {0} is installed again.</text>
+  <text key="Setup.Updated">SyncGuard is updated from version {0} to {1}.</text>
+  <text key="Setup.ReloadWhileRunning">With hot reload enabled, the mod can update in the lobby. During co-op play it waits until the session ends. If hot reload is off, restart the game.</text>
+  <text key="Setup.NextLaunch">The mod switches itself on the next time the game starts.</text>
+  <text key="Setup.InstallationSummary">{0}&#10;&#10;Mod folder:&#10;{1}&#10;&#10;{2}&#10;&#10;Install SyncGuard for every co-op player. Before hosting or joining, open Unity Mod Manager (default Ctrl+F10) and select the gear next to SyncGuard.&#10;&#10;Space battles play as usual by default. If you enable the optional prompt, you can choose Auto-Victory. This changes game balance by granting full rewards and repairing damage your ship took in that battle. In co-op, everyone must enable the prompt and the host chooses for the group.</text>
+  <text key="Setup.GameRunning">The game is running. Close it first.</text>
+  <text key="Setup.CloseGameAndRetry">The game is running. Close it, then press Retry.</text>
+  <text key="Setup.Usage">SyncGuard-Setup.exe [/uninstall] [/quiet] [/autoupdate | /noautoupdate] [/dir=&lt;game data folder&gt;]&#10;&#10;Without options: installs or updates the mod.&#10;/uninstall: removes it.&#10;/quiet: shows no windows.&#10;/autoupdate, /noautoupdate: whether the mod may take newer versions from other players (without either, /quiet leaves that as it is).&#10;/dir: the folder "Warhammer 40000 Rogue Trader" under AppData\LocalLow\Owlcat Games, if it is somewhere else.</text>
+  <text key="Setup.MissingPayload">The installer is incomplete: {0} is missing.</text>
+</strings>

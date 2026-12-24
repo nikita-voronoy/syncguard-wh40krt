@@ -59,7 +59,7 @@ namespace SyncGuard.Net
                 // The host's copies may arrive before this machine has noticed that it is back.
                 AcceptFromActivePeers(KeepPlaceMilliseconds / 1000f);
                 Log.Warn("[" + Feature + "] the connection broke (" + cause + ") at tick " + GameApi.CurrentTick + ". The session is kept; getting back into the room.");
-                Tell("Connection lost. Reconnecting…", "Связь потеряна. Переподключение…");
+                Tell(L10n.Current.Get("Rejoin.Reconnecting"));
                 return false;
             }
             catch (Exception)
@@ -151,9 +151,7 @@ namespace SyncGuard.Net
             {
                 _nextNotice = now + 10f;
                 int left = (int)Planner.SecondsLeft(now);
-                Tell(
-                    "Reconnecting… " + left + " s left. The menu (Esc) still works.",
-                    "Переподключение… осталось " + left + " с. Меню (Esc) работает.");
+                Tell(L10n.Current.Format("Rejoin.TimeRemaining", left));
             }
         }
 
@@ -190,7 +188,7 @@ namespace SyncGuard.Net
             {
                 // The host went while this machine was away; there is no session to come back to.
                 Log.Warn("[" + Feature + "] back in the room after " + Planner.Tries + " attempt(s), but the host is no longer there; the session ends.");
-                Tell("The host has left. The session is over.", "Хост покинул игру. Сессия окончена.");
+                Tell(L10n.Current.Get("Rejoin.HostLeft"));
                 PhotonManager.Instance.StopPlaying("StopPlayingIfLastPlayer");
                 return;
             }
@@ -202,7 +200,7 @@ namespace SyncGuard.Net
             AcceptFromActivePeers(ReturnCheckSeconds + 2f);
             int sent = SendCopiesToActivePeers();
             Log.Info("[" + Feature + "] back in the room after " + Planner.Tries + " attempt(s), tick " + _tickAtBack + "; sent the last " + sent + " tick message(s) again.");
-            Tell("Connection restored.", "Связь восстановлена.");
+            Tell(L10n.Current.Get("Rejoin.Restored"));
         }
 
         // After the return: the game either moves on, or the host loads its state for everyone.
@@ -238,7 +236,7 @@ namespace SyncGuard.Net
             {
                 _backAt = -1f;
                 Log.Warn("[" + Feature + "] the host did not take this machine back within " + (int)HostAnswerSeconds + " s; the session ends.");
-                Tell("The host did not answer. The session is over.", "Хост не ответил. Сессия окончена.");
+                Tell(L10n.Current.Get("Rejoin.HostTimeout"));
                 PhotonManager.Instance.StopPlaying("OnDisconnected");
                 return;
             }
@@ -246,9 +244,7 @@ namespace SyncGuard.Net
             if (now >= _nextNotice)
             {
                 _nextNotice = now + 15f;
-                Tell(
-                    "Connected. Waiting for the host to load its state for everyone (it has to be able to save)…",
-                    "Связь есть. Жду, пока хост загрузит своё состояние для всех (ему нужно дождаться момента, когда игра может сохраниться)…");
+                Tell(L10n.Current.Get("Rejoin.WaitingForHost"));
             }
         }
 
