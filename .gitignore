@@ -1,5 +1,7 @@
 bin/
 obj/
+__pycache__/
+*.pyc
 dist/*
 !dist/SyncGuard/
 !dist/SyncGuard/**
