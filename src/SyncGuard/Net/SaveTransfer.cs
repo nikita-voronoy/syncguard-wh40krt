@@ -574,8 +574,8 @@ namespace SyncGuard.Net
             return PeerHoldings.TryGetValue(actor, out SaveHoldings? held) ? held : NothingHeld;
         }
 
-        /// <summary>A package for these players, or null when it would not be smaller than the payload itself. On any thread.</summary>
-        internal static SavePackResult? PackShared(ArraySegment<byte> payload, IList<SaveHoldings> holdings, bool brotli)
+        /// <summary>A package for these players, or null to try the zip or a smaller copy. On any thread.</summary>
+        internal static SavePackResult? PackShared(ArraySegment<byte> payload, IList<SaveHoldings> holdings, bool brotli, int budget)
         {
             SaveStore store = _store ?? throw new InvalidOperationException("no store");
             Interlocked.Increment(ref _activeWorkers);
@@ -583,7 +583,7 @@ namespace SyncGuard.Net
             {
                 lock (StoreLock)
                 {
-                    SavePackResult? packed = SavePipeline.Prepare(payload, store, holdings, brotli && _brotli != null ? _brotli : Deflate, Codecs);
+                    SavePackResult? packed = SavePipeline.Prepare(payload, store, holdings, brotli && _brotli != null ? _brotli : Deflate, Codecs, budget);
                     if (packed != null)
                     {
                         RefreshAnnouncement();
