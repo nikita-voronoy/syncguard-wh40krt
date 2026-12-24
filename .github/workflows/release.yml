@@ -30,19 +30,25 @@ jobs:
           test -f "dist/SyncGuard-${VERSION}.zip"
           test -f "dist/SyncGuard/SyncGuard.update"
           sha256sum dist/SyncGuard-*.exe dist/SyncGuard-*.zip dist/SyncGuard/SyncGuard.update > dist/SHA256SUMS.txt
-      - name: Create GitHub release
+      - name: Publish or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="$(python3 tools/check-version.py --print)"
+          TITLE="SyncGuard ${VERSION}"
           NOTES_ARGS=(--generate-notes)
           if [ -f "docs/releases/${VERSION}.md" ]; then
             NOTES_ARGS=(--notes-file "docs/releases/${VERSION}.md")
           fi
-          gh release create "${GITHUB_REF_NAME}" \
-            "dist/SyncGuard-${VERSION}-Setup.exe" \
-            "dist/SyncGuard-${VERSION}.zip" \
-            "dist/SyncGuard/SyncGuard.update" \
-            "dist/SHA256SUMS.txt" \
-            "${NOTES_ARGS[@]}" \
-            --title "SyncGuard ${VERSION}"
+          ASSETS=(
+            "dist/SyncGuard-${VERSION}-Setup.exe"
+            "dist/SyncGuard-${VERSION}.zip"
+            "dist/SyncGuard/SyncGuard.update"
+            "dist/SHA256SUMS.txt"
+          )
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release edit "${GITHUB_REF_NAME}" --title "${TITLE}" "${NOTES_ARGS[@]}"
+            gh release upload "${GITHUB_REF_NAME}" "${ASSETS[@]}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "${ASSETS[@]}" "${NOTES_ARGS[@]}" --title "${TITLE}"
+          fi
