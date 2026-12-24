@@ -8,7 +8,7 @@
 
 **SyncGuard** is a co-op **desync guard mod for Warhammer 40,000: Rogue Trader**. It removes the causes of state divergence between players: isolates frame-driven and UI code from synchronized random streams, repairs game bugs in area loading, navigation and transitions, normalizes local-only state leaks, and collects evidence with a cause analysis if a desync still happens.
 
-**Current version:** `0.6.27` · **Game:** Warhammer 40,000: Rogue Trader `1.7.2` · **Platforms:** Windows, Linux / Steam Deck (Proton)
+**Current version:** `0.6.28` · **Game:** Warhammer 40,000: Rogue Trader `1.7.2` · **Platforms:** Windows, Linux / Steam Deck (Proton)
 
 ## Download and install
 

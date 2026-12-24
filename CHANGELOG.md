@@ -1,5 +1,28 @@
 # SyncGuard changelog
 
+## 0.6.28 - 2026-12-24
+
+### Fixes
+
+- **ci:** validate tag version before resolving release metadata
+
+### Refactoring
+
+- **net:** split Rejoin into host, client and peer partials
+- **logic:** split save delta and report classes into cohesive files
+- **gamecheck:** split checks into partial program files
+
+### Documentation
+
+- document conventional commits and automated releases
+
+### CI
+
+- **release:** add conventional-commit auto-versioning and release publishing
+
+### Chores
+
+- **build:** refresh packaged mod payload after refactoring
 ## 0.6.27
 
 ### Fixes
