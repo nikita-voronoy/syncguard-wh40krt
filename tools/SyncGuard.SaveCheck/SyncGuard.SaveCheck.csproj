@@ -28,9 +28,17 @@
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
   </PropertyGroup>
 
+  <PropertyGroup Condition="Exists('$(ManagedDir)/mscorlib.dll')">
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+    <FrameworkPathOverride>$(ManagedDir)</FrameworkPathOverride>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- The very sources the mod is built from. -->
-    <Compile Include="../../src/SyncGuard.Logic/SaveDelta.cs" Link="Mod/SaveDelta.cs" />
+    <Compile Include="../../src/SyncGuard.Logic/BlockDelta.cs" Link="Mod/BlockDelta.cs" />
+    <Compile Include="../../src/SyncGuard.Logic/SaveBase.cs" Link="Mod/SaveBase.cs" />
+    <Compile Include="../../src/SyncGuard.Logic/SaveCodec.cs" Link="Mod/SaveCodec.cs" />
+    <Compile Include="../../src/SyncGuard.Logic/SaveExchange.cs" Link="Mod/SaveExchange.cs" />
     <Compile Include="../../src/SyncGuard.Logic/SavePipeline.cs" Link="Mod/SavePipeline.cs" />
     <Compile Include="../../src/SyncGuard.Logic/SaveStore.cs" Link="Mod/SaveStore.cs" />
     <Compile Include="../../src/SyncGuard.Logic/Wire.cs" Link="Mod/Wire.cs" />

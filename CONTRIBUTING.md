@@ -58,3 +58,10 @@ dotnet build src/SyncGuard -c Release
 
 `tools/SyncGuard.GameCheck` additionally validates game patch installation against the installed
 game assemblies.
+
+For an offline shared-save check, run `GameCheck.exe SyncGuard.dll sharedsave` in a separate
+process with the game assemblies and Harmony available. With the game's Mono, put
+`MonoPosixHelper.dll` from `MonoBleedingEdge/EmbedRuntime` beside the test executable.
+This check creates a temporary save, compares the normal session payload with a shared copy,
+then reads back both PNGs after the game's receive step and a slot replacement. A live co-op
+test still needs to verify both previews in the load menu on the receiving machine.

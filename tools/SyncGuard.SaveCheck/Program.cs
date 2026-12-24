@@ -47,11 +47,7 @@ namespace SyncGuard.SaveCheck
             ISaveCodec codec = _brotli != null ? (ISaveCodec)_brotli : Deflate;
 
             string folder = names[0];
-            string work = Path.Combine(Directory.GetCurrentDirectory(), "savecheck-work");
-            if (Directory.Exists(work))
-            {
-                Directory.Delete(work, true);
-            }
+            string work = Path.Combine(Path.GetTempPath(), "SyncGuard.SaveCheck-" + Guid.NewGuid().ToString("N"));
 
             Console.WriteLine("the mod's own check of itself on this runtime: " + (SavePipeline.SelfTest(work, codec, Codecs) ?? "passed"));
             var first = new SaveStore(Path.Combine(work, "first-machine"));
@@ -151,8 +147,8 @@ namespace SyncGuard.SaveCheck
             return parts.Count + " (" + string.Join(", ", parts.ToArray()) + ")";
         }
 
-        // What the game's SavePacker.RepackSaveToSend makes of a save file: the same zip without the two
-        // screenshots, each *.fog reduced to four bits of one colour channel per pixel, two pixels a byte.
+        // Approximation for transfer measurements. Exclude history and both screenshots,
+        // then reduce *.fog to four bits of one colour channel per pixel, two pixels a byte.
         private static ArraySegment<byte> GamePayload(string path)
         {
             var memory = new MemoryStream();
@@ -161,7 +157,7 @@ namespace SyncGuard.SaveCheck
             {
                 foreach (ZipArchiveEntry entry in input.Entries)
                 {
-                    if (entry.Name == "header.png" || entry.Name == "highres.png")
+                    if (entry.Name == "header.png" || entry.Name == "highres.png" || entry.Name == "history")
                     {
                         continue;
                     }

@@ -22,6 +22,11 @@ internal static partial class Program
             return Jit(mod);
         }
 
+        if (args.Length > 1 && args[1] == "sharedsave")
+        {
+            return SharedSavePreview(mod);
+        }
+
         ForeignPatches();
         HitPolicy(mod);
         StatOverride(mod);
