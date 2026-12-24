@@ -20,6 +20,8 @@ jobs:
           dotnet-version: "10.0.x"
       - name: Run game-independent tests
         run: dotnet run --project tests/SyncGuard.Logic.Tests
+      - name: Run release version tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Check version of source and packaged mod
         run: python3 tools/check-version.py
 

@@ -2,6 +2,7 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags:
       - "v*"
 
@@ -9,32 +10,89 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Publish GitHub release
+  version:
+    name: Calculate version
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.bump.outputs.changed }}
+      version: ${{ steps.bump.outputs.version }}
+      tag: ${{ steps.bump.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - name: Verify tag and packaged mod version
-        run: python3 tools/check-version.py --tag "${GITHUB_REF_NAME}"
+      - name: Run logic tests
+        run: dotnet run --project tests/SyncGuard.Logic.Tests
+      - name: Run release version tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Bump version from Conventional Commits
+        id: bump
+        run: python3 tools/release_version.py --apply
+      - name: Commit and tag the new version
+        if: steps.bump.outputs.changed == 'true'
+        run: |
+          VERSION='${{ steps.bump.outputs.version }}'
+          TAG='${{ steps.bump.outputs.tag }}'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(release): ${TAG}"
+          git tag -a "${TAG}" -m "SyncGuard ${VERSION}"
+          git push origin HEAD:main
+          git push origin "${TAG}"
+
+  release:
+    name: Publish GitHub release
+    needs: [version]
+    if: |
+      always() && (
+        github.ref_type == 'tag' ||
+        (github.ref == 'refs/heads/main' && needs.version.outputs.changed == 'true')
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Resolve release version
+        id: meta
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${{ needs.version.outputs.tag }}"
+          fi
+          VERSION="$(python3 tools/check-version.py --tag "${TAG}" --print)"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
       - name: Run logic tests
         run: dotnet run --project tests/SyncGuard.Logic.Tests
       - name: Build Windows installer and zip
         run: dotnet build installer/SyncGuard.Setup -c Release -p:BuildProjectReferences=false
       - name: Verify release artifacts
         run: |
-          VERSION="$(python3 tools/check-version.py --print)"
+          VERSION='${{ steps.meta.outputs.version }}'
           test -f "dist/SyncGuard-${VERSION}-Setup.exe"
           test -f "dist/SyncGuard-${VERSION}.zip"
-          test -f "dist/SyncGuard/SyncGuard.update"
-          sha256sum dist/SyncGuard-*.exe dist/SyncGuard-*.zip dist/SyncGuard/SyncGuard.update > dist/SHA256SUMS.txt
+          FILES=("dist/SyncGuard-${VERSION}-Setup.exe" "dist/SyncGuard-${VERSION}.zip")
+          if [ -f "dist/SyncGuard/SyncGuard.update" ]; then
+            FILES+=("dist/SyncGuard/SyncGuard.update")
+          fi
+          sha256sum "${FILES[@]}" > dist/SHA256SUMS.txt
       - name: Publish or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="$(python3 tools/check-version.py --print)"
+          VERSION='${{ steps.meta.outputs.version }}'
+          TAG='${{ steps.meta.outputs.tag }}'
           TITLE="SyncGuard ${VERSION}"
           NOTES_ARGS=(--generate-notes)
           if [ -f "docs/releases/${VERSION}.md" ]; then
@@ -43,10 +101,12 @@ jobs:
           ASSETS=(
             "dist/SyncGuard-${VERSION}-Setup.exe"
             "dist/SyncGuard-${VERSION}.zip"
-            "dist/SyncGuard/SyncGuard.update"
             "dist/SHA256SUMS.txt"
           )
-          if ! gh release create "${GITHUB_REF_NAME}" "${ASSETS[@]}" "${NOTES_ARGS[@]}" --title "${TITLE}"; then
-            gh release edit "${GITHUB_REF_NAME}" --title "${TITLE}" "${NOTES_ARGS[@]}"
-            gh release upload "${GITHUB_REF_NAME}" "${ASSETS[@]}" --clobber
+          if [ -f "dist/SyncGuard/SyncGuard.update" ]; then
+            ASSETS+=("dist/SyncGuard/SyncGuard.update")
+          fi
+          if ! gh release create "${TAG}" "${ASSETS[@]}" "${NOTES_ARGS[@]}" --title "${TITLE}"; then
+            gh release edit "${TAG}" --title "${TITLE}" "${NOTES_ARGS[@]}"
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
           fi

@@ -41,7 +41,7 @@ def main():
         tag = args.tag[1:] if args.tag.startswith("v") else args.tag
         if tag != version:
             raise SystemExit(f"tag {args.tag} does not match ModVersion {version}")
-    required = ["SyncGuard.dll", "SyncGuard.pdb", "Info.json", "SyncGuard.update"]
+    required = ["SyncGuard.dll", "SyncGuard.pdb", "Info.json"]
     missing = [name for name in required if not (ROOT / "dist" / "SyncGuard" / name).is_file()]
     if missing:
         raise SystemExit("missing packaged files: " + ", ".join(missing))
