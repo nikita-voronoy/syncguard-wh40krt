@@ -1,0 +1,28 @@
+name: General bug
+description: Report an installer, update, settings, translation or gameplay issue.
+labels: [bug]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce the problem?
+      description: Describe what you did, what you expected and what happened instead. If it happened only once, share what you remember.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Game, mod and platform
+      description: |
+        Include the game build, SyncGuard version, operating system and any relevant mods.
+        For installation problems, mention the installer or archive you used. For interface issues, include the game and system languages.
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message
+      description: |
+        If available, paste the exact message or a few relevant lines from `GameLogFull.txt`.
+        Issues are public. Remove names, account IDs and personal paths first. No files required.
+      render: text

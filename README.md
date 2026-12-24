@@ -12,7 +12,11 @@ In co-op, SyncGuard can [share manual and quick saves](#shared-saves) in the bac
 
 Space battles play as usual by default. The optional [space battle prompt](#space-battle-settings) lets you choose an automatic victory in single-player or co-op.
 
-**Current version:** `0.7.0` · **Game:** Warhammer 40,000: Rogue Trader `1.7.2.2549` · **Platforms:** Windows, Linux / Steam Deck (Proton)
+**[Latest release](https://github.com/nikita-voronoy/syncguard-wh40krt/releases/latest)** · **Game:** Warhammer 40,000: Rogue Trader `1.7.2.2549` · **Platforms:** Windows, Linux / Steam Deck (Proton)
+
+[Report a problem or request a feature](https://github.com/nikita-voronoy/syncguard-wh40krt/issues/new/choose) · [Contributing](CONTRIBUTING.md) · [Report a security issue privately](SECURITY.md)
+
+SyncGuard is distributed under the [MIT License](LICENSE). The game, its assets and third-party dependencies remain subject to their own terms.
 
 ## Download and install
 

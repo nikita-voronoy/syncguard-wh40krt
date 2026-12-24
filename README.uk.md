@@ -12,7 +12,11 @@
 
 За замовчуванням космічні бої відбуваються як завжди. В одиночній і кооперативній грі можна окремо ввімкнути [пропозицію пропустити бій](#налаштування-космічних-боїв).
 
-**Поточна версія:** `0.7.0` · **Гра:** Warhammer 40,000: Rogue Trader `1.7.2.2549` · **Платформи:** Windows, Linux / Steam Deck (Proton)
+**[Останній реліз](https://github.com/nikita-voronoy/syncguard-wh40krt/releases/latest)** · **Гра:** Warhammer 40,000: Rogue Trader `1.7.2.2549` · **Платформи:** Windows, Linux / Steam Deck (Proton)
+
+[Повідомити про проблему або запропонувати покращення](https://github.com/nikita-voronoy/syncguard-wh40krt/issues/new/choose) · [Участь у розробці](CONTRIBUTING.md) · [Конфіденційне повідомлення про вразливість](SECURITY.md)
+
+SyncGuard розповсюджується за [ліцензією MIT](LICENSE). Для гри, її ресурсів і сторонніх залежностей діють їхні власні умови.
 
 ## Завантажити та встановити
 

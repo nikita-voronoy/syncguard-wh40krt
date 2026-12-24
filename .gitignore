@@ -11,3 +11,16 @@ dist/*
 
 # The private key that update packages are signed with. Never commit or share it.
 keys/
+
+# Local co-op diagnostics and save files can contain player data.
+GameLog*.txt
+Player.log
+Player-prev.log
+*.zks
+*.zks.*.part
+*.sgb
+*.sgo
+Saved Games/
+SaveCache/
+Reports/
+session.marker

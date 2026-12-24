@@ -1,0 +1,61 @@
+name: Co-op problem
+description: Report a desync, a dropped connection or a problem with shared saves.
+labels: [bug]
+body:
+  - type: dropdown
+    id: symptom
+    attributes:
+      label: What happened?
+      options:
+        - Desync or repeated resync
+        - Disconnect or failed reconnect
+        - Shared save or preview missing
+        - Other co-op problem
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did each player see?
+      description: |
+        Start with the last action before the problem. Tell us who did it, what you expected and whether it happens again.
+        For a shared save, mention who saved, whether it was a manual or quick save and what appeared in the recipient's load menu.
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Host and client versions
+      description: |
+        Give the game build, SyncGuard version and platform for each side. Search `GameLogFull.txt` for `SyncGuard <version> on game <build>`.
+        If you can't check another player's version, write "unknown".
+      placeholder: |
+        Host — game build, SyncGuard version, platform
+        Client 1 — same as host, or list differences
+    validations:
+      required: true
+  - type: textarea
+    id: mods
+    attributes:
+      label: Other mods and settings
+      description: List other mods and any differences in versions, DLC or settings between players. For shared saves, check save sharing and fast transfer on both sides.
+  - type: markdown
+    attributes:
+      value: |
+        **Optional diagnostics**
+
+        You can report the issue without attaching any files.
+
+        On Windows, open `%USERPROFILE%\AppData\LocalLow\Owlcat Games\Warhammer 40000 Rogue Trader`.
+        On Proton, look for the same `AppData/LocalLow` path under `steamapps/compatdata/2186680/pfx/drive_c/users/steamuser/`.
+
+        - For a desync or disconnect, the host can check the matching `desync_*` or `break_*` folder in `SyncGuard/Reports` for `cause.txt`, if available.
+        - For shared saves, search `GameLogFull.txt` for `[save.share/1]` on the sender and recipient.
+  - type: textarea
+    id: excerpt
+    attributes:
+      label: Relevant log or report lines
+      description: |
+        Issues are public. Copy only the relevant lines and replace player names, save names, account IDs and personal paths with placeholders.
+        Leave out full logs, saves and state dumps.
+      render: text
