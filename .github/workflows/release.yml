@@ -70,7 +70,8 @@ jobs:
           else
             TAG="${{ needs.version.outputs.tag }}"
           fi
-          VERSION="$(python3 tools/check-version.py --tag "${TAG}" --print)"
+          python3 tools/check-version.py --tag "${TAG}"
+          VERSION="$(python3 tools/check-version.py --print)"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
       - name: Run logic tests
