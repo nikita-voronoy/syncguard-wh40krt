@@ -31,6 +31,8 @@ In our campaigns, we sometimes wanted to skip a space battle and get back to the
 
 **Offer to skip space battles** is off on a fresh install and when older settings are migrated, even if a previous default set `AskSkipSpaceCombat` to `true`. Leave it off to fight as usual without a prompt.
 
+SyncGuard follows the game's language. Changing it updates the settings panel and new messages without a restart. The mod includes [English](src/SyncGuard/Localization/enGB.xml) and [Russian](src/SyncGuard/Localization/ruRU.xml). Other languages use English. The standalone installer follows Windows.
+
 1. Open **Unity Mod Manager** (default **Ctrl+F10**) and select the gear next to **SyncGuard**. Change settings outside co-op rooms and space battles. Changes are saved immediately to `Settings.xml`.
 2. On the **Play** tab, leave **Enable gameplay fixes** on and select **Offer to skip space battles**. In co-op, every player must enable it before hosting or joining the room.
 3. At the start of a space battle, choose **Fight** or **Auto-Victory**. In single-player you decide. In co-op only the host sees the prompt, and the choice applies to everyone.

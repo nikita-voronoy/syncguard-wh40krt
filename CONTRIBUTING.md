@@ -33,6 +33,20 @@ When a bump is needed, `.github/workflows/release.yml` updates `Directory.Build.
 GitHub release. The signed `SyncGuard.update` package requires the private signing key and is
 built by the maintainer locally; release CI omits it when it is not present.
 
+## Translations
+
+The mod reads the current game locale when it displays text. To add a language, copy
+[`enGB.xml`](src/SyncGuard/Localization/enGB.xml) in the same folder and name the copy
+after the game's locale, for example `deDE.xml`. Keep the keys and numbered placeholders.
+You can reorder placeholders to match the grammar of the translation. Use `&#10;` for line breaks.
+
+Rebuild the mod to embed the XML in `SyncGuard.dll`. This keeps a hot reload or peer update
+self-contained. Missing strings fall back to English. Capture `L10n.Current` on the game
+thread before passing a report to a worker.
+
+The standalone [installer](installer/SyncGuard.Setup/Localization) has its own catalogs
+and selects the language from the Windows UI culture.
+
 ## Local checks
 
 ```bash
