@@ -130,9 +130,7 @@ namespace SyncGuard.Core
                         _waitingNoted = true;
                         Log.Info("A new version of the mod is on disk (" + Main.Version + " -> " + to
                             + "). It will be loaded, without restarting the game, as soon as the co-op session is over.");
-                        Notice(L10n.T(
-                            "SyncGuard " + to + " is ready: it loads when the co-op session is over.",
-                            "SyncGuard " + to + " готов: загрузится, когда закончится кооперативная сессия."));
+                        Notice(L10n.Current.Format("HotReload.Pending", to));
                     }
 
                     return false;

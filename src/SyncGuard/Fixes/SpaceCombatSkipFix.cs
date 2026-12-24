@@ -306,11 +306,9 @@ namespace SyncGuard.Fixes
             _promptedAreaState = areaState;
             _dialogOpen = true;
 
-            string text = L10n.T(
-                "Fight normally or skip this space battle? Auto-Victory defeats enemies, repairs damage from this battle and keeps the rewards.",
-                "Провести бой или пропустить его? Автопобеда уничтожит врагов, устранит полученные в этом бою повреждения корабля и сохранит награды.");
-            string autoWinLabel = L10n.T("Auto-Victory", "Автопобеда");
-            string fightLabel = L10n.T("Fight", "Провести бой");
+            string text = L10n.Current.Get("SpaceBattle.Prompt");
+            string autoWinLabel = L10n.Current.Get("SpaceBattle.AutoVictory");
+            string fightLabel = L10n.Current.Get("SpaceBattle.Fight");
 
             UIUtility.ShowMessageBox(
                 text,

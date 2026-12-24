@@ -242,11 +242,11 @@ namespace SyncGuard.Diagnostics
 
                     // The host says at once what its own side shows; the client's side replaces this when it arrives.
                     string folder = ended.Folder;
-                    string hostName = ended.LocalName.Length > 0 ? ended.LocalName : L10n.T("host", "хост");
-                    string clientName = ended.OtherNames.Length > 0 ? ended.OtherNames : L10n.T("client", "клиент");
+                    var strings = L10n.Current;
+                    string hostName = ended.LocalName.Length > 0 ? ended.LocalName : strings.Get("Report.Host");
+                    string clientName = ended.OtherNames.Length > 0 ? ended.OtherNames : strings.Get("Report.Client");
                     int sessionTick = ended.SessionTick;
-                    bool russian = L10n.Russian;
-                    CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, null, hostName, clientName, sessionTick, russian)));
+                    CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, null, hostName, clientName, sessionTick, strings)));
                 }
                 catch (Exception e)
                 {
@@ -378,10 +378,10 @@ namespace SyncGuard.Diagnostics
                 }
                 else if (asHost)
                 {
-                    string hostName = !string.IsNullOrEmpty(localSaved) ? localSaved! : L10n.T("host", "хост");
-                    string clientName = !string.IsNullOrEmpty(othersSaved) ? othersSaved! : L10n.T("client", "клиент");
-                    bool russian = L10n.Russian;
-                    CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, null, hostName, clientName, sessionTick, russian)));
+                    var strings = L10n.Current;
+                    string hostName = !string.IsNullOrEmpty(localSaved) ? localSaved! : strings.Get("Report.Host");
+                    string clientName = !string.IsNullOrEmpty(othersSaved) ? othersSaved! : strings.Get("Report.Client");
+                    CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, null, hostName, clientName, sessionTick, strings)));
                 }
 
                 Remember(sessionTick, folder);
@@ -427,7 +427,8 @@ namespace SyncGuard.Diagnostics
                 File.WriteAllBytes(logPath, file.Content);
                 Log.Info("[Session] received the game log of " + senderName + " about the session that broke off: " + logPath);
 
-                string hostName = L10n.T("host", "хост");
+                var strings = L10n.Current;
+                string hostName = strings.Get("Report.Host");
                 foreach (PlayerRef player in SessionWatcher.Snapshot)
                 {
                     if (player.IsLocal)
@@ -436,9 +437,8 @@ namespace SyncGuard.Diagnostics
                     }
                 }
 
-                bool russian = L10n.Russian;
                 int sessionTick = file.Tick;
-                CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, safe, hostName, senderName, sessionTick, russian)));
+                CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, safe, hostName, senderName, sessionTick, strings)));
             }
             catch (Exception e)
             {
@@ -474,7 +474,7 @@ namespace SyncGuard.Diagnostics
         }
 
         // Worker thread: files and plain data only.
-        private static string Summarise(string folder, string? safeSender, string hostName, string clientName, int sessionTick, bool russian)
+        private static string Summarise(string folder, string? safeSender, string hostName, string clientName, int sessionTick, Translations strings)
         {
             string? hostLog = ReadText(Path.Combine(folder, "gamelog_host.txt"));
             string? clientLog = safeSender == null ? null : ReadText(Path.Combine(folder, "from_" + safeSender + "_gamelog.txt"));
@@ -484,7 +484,7 @@ namespace SyncGuard.Diagnostics
             LogFindings? host = hostLog != null ? SessionEndReport.Read(hostLog) : null;
             LogFindings? client = clientLog != null ? SessionEndReport.Read(clientLog) : null;
 
-            string rendered = SessionEndReport.Render(host, client, verdict, hostJournal, clientJournal, hostName, clientName, sessionTick, russian);
+            string rendered = SessionEndReport.Render(host, client, verdict, hostJournal, clientJournal, hostName, clientName, sessionTick, strings);
             string path = Path.Combine(folder, "cause.txt");
             if (safeSender == null)
             {
@@ -522,8 +522,8 @@ namespace SyncGuard.Diagnostics
                 }
             }
 
-            return "[Cause] " + (russian ? "конец сессии: " : "end of the session: ")
-                + SessionEndReport.Headline(host, client, hostName, clientName, russian) + "\n  " + path;
+            return "[Cause] " + strings.Get("Report.EndPrefix")
+                + SessionEndReport.Headline(host, client, hostName, clientName, strings) + "\n  " + path;
         }
 
         // A client's kept evidence goes to the host it was playing with, and to nobody else.

@@ -138,7 +138,7 @@ namespace SyncGuard.Logic.Tests
             Check.Equal("23:59:58", clientFindings.EndTime, "rejoin disconnect timestamp parsed as cluster start");
             Check.Equal(1, clientFindings.ExceptionCount, "exception at 23:59:50 kept across midnight cluster");
 
-            string reportNormal = SessionEndReport.Render(hostFindings, clientFindings, null, null, null, "Host", "Client", 9218000, russian: false);
+            string reportNormal = SessionEndReport.Render(hostFindings, clientFindings, null, null, null, "Host", "Client", 9218000, Translations.English);
             Check.True(reportNormal.Contains("Client lost the connection to the network server at 23:59:58. Cause in its log: ClientTimeout"),
                 "client rejoin timeout rendered with timestamp");
 
@@ -156,8 +156,8 @@ namespace SyncGuard.Logic.Tests
             LogFindings crashedHost = SessionEndReport.Read(hostCrashLog);
             Check.True(crashedHost.PreviousRun && crashedHost.Crashed && crashedHost.ExceptionCount == 1, "host crash + previous run + exception parsed");
 
-            string crashReport = SessionEndReport.Render(crashedHost, null, null, null, null, "Host", "Client", 500, russian: false);
-            string crashHeadline = SessionEndReport.Headline(crashedHost, null, "Host", "Client", russian: false);
+            string crashReport = SessionEndReport.Render(crashedHost, null, null, null, null, "Host", "Client", 500, Translations.English);
+            string crashHeadline = SessionEndReport.Headline(crashedHost, null, "Host", "Client", Translations.English);
             Check.True(crashReport.Contains("The game of Host crashed"), "host crash rendered in report");
             Check.True(crashReport.Contains("In the minute before, the game of Host logged errors: 1"), "host exceptions rendered in report");
             Check.True(crashHeadline.Contains("crashed"), "host crash rendered in headline");
@@ -203,7 +203,7 @@ namespace SyncGuard.Logic.Tests
             Check.Equal(25, verdict.ClientSuspects.Count, "suspect list capped at MaxSuspects");
             Check.Equal(101, verdict.ClientSuspects[0].Tick, "earliest stacked suspect kept by KeepEdges");
 
-            string rendered = TraceReport.Render(verdict, hostJ, clientJ, "Host", "Client", 205, russian: false);
+            string rendered = TraceReport.Render(verdict, hostJ, clientJ, "Host", "Client", 205, Translations.English);
             Check.True(rendered.Contains("Client 56 time(s)"), "full suspect count shown in summary");
             Check.True(rendered.Contains("LIKELY CAUSE") && rendered.Contains("SomeForeignMod.CheatPatch.Apply"), "likely cause from earliest stacked suspect preserved");
 
@@ -223,7 +223,7 @@ namespace SyncGuard.Logic.Tests
             };
             var h2 = new TraceJournal { Machine = "h", Version = "0.6.21", From = 10, Until = 12, Events = hostRollFirst };
             var c2 = new TraceJournal { Machine = "c", Version = "0.6.21", From = 10, Until = 12, Events = clientRollFirst };
-            string r2 = TraceReport.Render(TraceCompare.Run(h2, c2), h2, c2, "Host", "Client", 15, russian: false);
+            string r2 = TraceReport.Render(TraceCompare.Run(h2, c2), h2, c2, "Host", "Client", 15, Translations.English);
             Check.True(r2.Contains("The same step gave different numbers: [roll] RuleRollAttack"), "roll divergence blamed instead of downstream orphan Uuid");
 
             // 3. Swapped event order & distinct ModAdd sources.
@@ -243,7 +243,7 @@ namespace SyncGuard.Logic.Tests
             };
             var h3 = new TraceJournal { Machine = "h", Version = "0.6.21", From = 20, Until = 22, Events = hostOrder };
             var c3 = new TraceJournal { Machine = "c", Version = "0.6.21", From = 20, Until = 22, Events = clientOrder };
-            string r3 = TraceReport.Render(TraceCompare.Run(h3, c3), h3, c3, "Host", "Client", 25, russian: false);
+            string r3 = TraceReport.Render(TraceCompare.Run(h3, c3), h3, c3, "Host", "Client", 25, Translations.English);
             Check.True(r3.Contains("different order"), "swapped event order explicitly identified");
 
             var hostMod = new List<TraceEvent>
@@ -260,7 +260,7 @@ namespace SyncGuard.Logic.Tests
             };
             var h4 = new TraceJournal { Machine = "h", Version = "0.6.21", From = 30, Until = 32, Events = hostMod };
             var c4 = new TraceJournal { Machine = "c", Version = "0.6.21", From = 30, Until = 32, Events = clientMod };
-            string r4 = TraceReport.Render(TraceCompare.Run(h4, c4), h4, c4, "Host", "Client", 35, russian: false);
+            string r4 = TraceReport.Render(TraceCompare.Run(h4, c4), h4, c4, "Host", "Client", 35, Translations.English);
             Check.True(r4.Contains("ran differently") && r4.Contains("<- BuffA") && r4.Contains("<- ItemB"), "distinct ModAdd sources are not conflated");
         }
 

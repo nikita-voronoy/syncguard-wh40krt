@@ -13,6 +13,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../../src/SyncGuard/Localization/*.xml" LogicalName="SyncGuard.Localization.%(Filename).xml" WithCulture="false" />
+    <EmbeddedResource Include="Partial.xml" LogicalName="SyncGuard.Localization.test.xml" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="../../src/SyncGuard.Logic/**/*.cs" LinkBase="Logic" />
     <Compile Include="../../installer/SyncGuard.Setup/InstallerCore.cs" LinkBase="Installer" />
   </ItemGroup>

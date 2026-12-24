@@ -1,0 +1,4 @@
+<strings>
+  <text key="Menu.Tab.Play">Test tab</text>
+  <text key="Rejoin.Lost">Broken {0} {2}</text>
+</strings>

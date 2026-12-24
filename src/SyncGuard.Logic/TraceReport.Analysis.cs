@@ -9,8 +9,9 @@ namespace SyncGuard.Logic
     {
         // What the first difference means, in words.
         private static List<string> Conclude(
-            TickDifference first, TraceVerdict verdict, TraceJournal? host, TraceJournal? client, string hostName, string clientName, bool russian)
+            TickDifference first, TraceVerdict verdict, TraceJournal? host, TraceJournal? client, string hostName, string clientName, Translations strings, out int causeLine)
         {
+            causeLine = -1;
             var lines = new List<string>();
             List<TraceEvent> hostOrphans = OrphanIds(first.HostTick);
             List<TraceEvent> clientOrphans = OrphanIds(first.ClientTick);
@@ -33,41 +34,30 @@ namespace SyncGuard.Logic
                     stack ??= (hostTook ? host : client)?.Stack(item.Site);
                 }
 
-                lines.Add(T(
-                    russian,
-                    taker + " took " + extra.Count + " more id(s) from the synchronized id stream than " + other
-                        + ", and nothing that was recorded there carries them: " + string.Join(", ", ids) + ".",
-                    "На машине " + taker + " из общего потока идентификаторов взято на " + extra.Count + " больше, чем на машине " + other
-                        + ", и ни один записанный там объект их не получил: " + string.Join(", ", ids) + "."));
-                lines.Add(T(
-                    russian,
-                    "From there on every new id differs between the machines; the buffs and other events listed below as being on one machine only are that shift, not separate differences.",
-                    "С этого места все новые идентификаторы на двух машинах разные; баффы и прочие события, перечисленные ниже как «только на одной машине», — это тот же сдвиг, а не отдельные расхождения."));
+                lines.Add(strings.Format("Trace.ExtraIds", taker, extra.Count, other, string.Join(", ", ids)));
+                lines.Add(strings.Get("Trace.IdShift"));
                 if (host != null || client != null)
                 {
                     lines.Add(stack != null
-                        ? T(russian, "The code that took them: ", "Код, который их взял: ") + Origin(stack)
-                        : T(russian, "No call stack was recorded for them.", "Стек вызовов для них не записан."));
+                        ? strings.Format("Trace.IdSource", Origin(stack))
+                        : strings.Get("Trace.NoIdStack"));
                 }
             }
             else if (first.OnlyClient.Count == 0)
             {
-                lines.Add(T(russian, "Something happened on " + hostName + " that did not happen on " + clientName + ": ",
-                    "На машине " + hostName + " произошло то, чего не было на машине " + clientName + ": ") + Short(first.OnlyHost[0]));
+                lines.Add(strings.Format("Trace.ExclusiveEvent", hostName, clientName, Short(first.OnlyHost[0])));
             }
             else if (first.OnlyHost.Count == 0)
             {
-                lines.Add(T(russian, "Something happened on " + clientName + " that did not happen on " + hostName + ": ",
-                    "На машине " + clientName + " произошло то, чего не было на машине " + hostName + ": ") + Short(first.OnlyClient[0]));
+                lines.Add(strings.Format("Trace.ExclusiveEvent", clientName, hostName, Short(first.OnlyClient[0])));
             }
             else if (first.OnlyHost[0].Key == first.OnlyClient[0].Key)
             {
-                lines.Add(T(russian, "The same events happened in a different order on this tick, starting at: ",
-                    "Одни и те же события на этом тике произошли в разном порядке, начиная с: ") + Short(first.OnlyHost[0]));
+                lines.Add(strings.Format("Trace.EventOrder", Short(first.OnlyHost[0])));
             }
             else if (Subject(first.OnlyHost[0]) == Subject(first.OnlyClient[0]))
             {
-                lines.Add(T(russian, "The same step gave different numbers: ", "Один и тот же шаг дал разные числа: ") + Subject(first.OnlyHost[0]));
+                lines.Add(strings.Format("Trace.DifferentValues", Subject(first.OnlyHost[0])));
                 string fields = DifferentFields(first.OnlyHost[0].Text, first.OnlyClient[0].Text, hostName, clientName);
                 if (fields.Length > 0)
                 {
@@ -76,47 +66,36 @@ namespace SyncGuard.Logic
 
                 foreach (string calculation in DifferentCalculations(first, hostName, clientName))
                 {
-                    lines.Add(T(russian, "A calculation before it had already come out differently: ", "Расчёт перед ним уже дал разное: ") + calculation);
+                    lines.Add(strings.Format("Trace.EarlierCalculation", calculation));
                 }
 
-                lines.Add(T(
-                    russian,
-                    "So the inputs of that step had diverged earlier, without the game noticing (stat modifiers are not part of its check). Look at section 3 and at the units' stats in both reports.",
-                    "Значит, входные данные этого шага разошлись раньше, незаметно для сверки игры (модификаторы характеристик в неё не входят). Смотрите раздел 3 и характеристики юнитов в обоих отчётах."));
+                lines.Add(strings.Get("Trace.EarlierInputs"));
             }
             else
             {
-                lines.Add(T(russian, "From here the two machines ran differently: ", "С этого места машины пошли разными путями: ")
-                    + hostName + ": " + Short(first.OnlyHost[0]) + "; " + clientName + ": " + Short(first.OnlyClient[0]));
+                lines.Add(strings.Format("Trace.DifferentEvents",
+                    hostName, Short(first.OnlyHost[0]), clientName, Short(first.OnlyClient[0])));
             }
 
             string? foreign = Foreign(first.OnlyHost, host) ?? Foreign(first.OnlyClient, client);
             if (foreign != null)
             {
-                lines.Add(T(russian, "The call stack contains code that is not the game's: ", "В стеке вызовов есть код не из игры: ") + foreign);
+                lines.Add(strings.Format("Trace.ExternalCode", foreign));
             }
 
             int hostSuspectCount = verdict.TotalHostSuspects > 0 ? verdict.TotalHostSuspects : verdict.HostSuspects.Count;
             int clientSuspectCount = verdict.TotalClientSuspects > 0 ? verdict.TotalClientSuspects : verdict.ClientSuspects.Count;
             if (hostSuspectCount + clientSuspectCount > 0)
             {
-                lines.Add(T(
-                    russian,
-                    "Before that, shared state was changed outside the simulation on one machine only: " + hostName + " "
-                        + hostSuspectCount + " time(s), " + clientName + " " + clientSuspectCount + " time(s) (section 3).",
-                    "До этого общее состояние менялось вне симуляции только на одной машине: " + hostName + " — " + hostSuspectCount
-                        + " раз, " + clientName + " — " + clientSuspectCount + " раз (раздел 3)."));
+                lines.Add(strings.Format("Trace.OutsideChangeCounts", hostName, hostSuspectCount, clientName, clientSuspectCount));
             }
 
             if (LikelyCause(first, verdict, out TraceEvent cause, out bool onHost))
             {
-                string where = (onHost ? hostName : clientName) + T(russian, ", tick ", ", тик ") + cause.Tick;
+                causeLine = lines.Count;
                 string? stack = (onHost ? host : client)?.Stack(cause.Site);
-                lines.Add(T(
-                    russian,
-                    LikelyCauseEnglish + ": a change from outside the simulation that touched the same unit (" + where + "): ",
-                    LikelyCauseRussian + ": изменение вне симуляции, затронувшее того же юнита (" + where + "): ") + Short(cause)
-                    + (stack != null ? T(russian, "; code: ", "; код: ") + Origin(stack) : string.Empty));
+                lines.Add(strings.Format("Trace.LikelyCause", onHost ? hostName : clientName, cause.Tick, Short(cause),
+                    stack != null ? strings.Format("Trace.CauseSource", Origin(stack)) : string.Empty));
             }
 
             return lines;

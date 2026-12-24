@@ -230,7 +230,7 @@ namespace SyncGuard.Net
                 {
                     // In a 3+ player room, the original host dropped and Photon handed MasterClientId to a client.
                     Log.Warn("[" + Feature + "] the session's host (#" + _initialHostActor + ") is gone; ending the co-op session.");
-                    Tell("The host has left. The session is over.", "Хост покинул игру. Сессия окончена.");
+                    Tell(L10n.Current.Get("Rejoin.HostLeft"));
                     _initialHostActor = 0;
                     _armed = false;
                     PhotonManager.Instance.StopPlaying("StopPlayingIfLastPlayer");

@@ -15,10 +15,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../../src/SyncGuard/Localization/*.xml" LogicalName="SyncGuard.Localization.%(Filename).xml" WithCulture="false" />
+    <Compile Include="../../src/SyncGuard.Logic/Translations.cs" Link="Logic/Translations.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The very sources the mod is built from. -->
     <Compile Include="../../src/SyncGuard.Logic/Trace.cs" Link="Mod/Trace.cs" />
     <Compile Include="../../src/SyncGuard.Logic/TraceCompare.cs" Link="Mod/TraceCompare.cs" />
-    <Compile Include="../../src/SyncGuard.Logic/TraceReport.cs" Link="Mod/TraceReport.cs" />
+    <Compile Include="../../src/SyncGuard.Logic/TraceReport*.cs" LinkBase="Mod" />
   </ItemGroup>
 
 </Project>

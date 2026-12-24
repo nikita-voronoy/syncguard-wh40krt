@@ -27,9 +27,9 @@ namespace SyncGuard.TraceCheck
                 ? given
                 : Math.Min(host.CoveredTo, client.CoveredTo) + 1;
             TraceVerdict verdict = TraceCompare.Run(host, client);
-            Console.WriteLine(TraceReport.Headline(verdict, host.Machine, client.Machine, tick, russian: true));
+            Console.WriteLine(TraceReport.Headline(verdict, host.Machine, client.Machine, tick, Translations.For("ruRU")));
             Console.WriteLine();
-            Console.WriteLine(TraceReport.Render(verdict, host, client, host.Machine, client.Machine, tick, russian: true));
+            Console.WriteLine(TraceReport.Render(verdict, host, client, host.Machine, client.Machine, tick, Translations.For("ruRU")));
             return 0;
         }
     }

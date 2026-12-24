@@ -1,19 +1,19 @@
 using System;
 using Kingmaker;
 using SyncGuard.Diagnostics;
+using SyncGuard.Logic;
 using SyncGuard.Net;
 using UnityEngine;
 using UnityModManagerNet;
 using Warhammer.SpaceCombat.Blueprints;
-using static SyncGuard.Core.L10n;
 
 namespace SyncGuard.Core
 {
     /// <summary>Drawn inside UMM's own scroll view. Only edit settings between sessions.</summary>
     internal static class SettingsMenu
     {
-        private static readonly string[] English = { "Play", "Co-op", "Reports", "Fixes", "Updates" };
-        private static readonly string[] RussianTabs = { "Игра", "Кооператив", "Отчёты", "Исправления", "Обновления" };
+        private static Translations? _tabLanguage;
+        private static string[] _tabs = Array.Empty<string>();
         private static int _tab;
         private static bool _changed;
         private static bool _saveFailed;
@@ -35,8 +35,7 @@ namespace SyncGuard.Core
         public static void ReadOnly(UnityModManager.ModEntry entry)
         {
             entry.OnSaveGUI = null;
-            entry.OnGUI = _ => GUILayout.Label(T("Could not read Settings.xml. Check the file and restart.",
-                "Ошибка чтения Settings.xml. Проверьте файл и перезапустите игру."));
+            entry.OnGUI = _ => GUILayout.Label(L10n.Current.Get("Menu.ReadFailed"));
         }
 
         public static void SaveChanges(UnityModManager.ModEntry entry)
@@ -53,6 +52,21 @@ namespace SyncGuard.Core
             }
         }
 
+        // UMM calls Draw multiple times per frame. Only build the array on a locale change.
+        private static string[] TabLabels(Translations strings)
+        {
+            if (_tabLanguage != strings)
+            {
+                _tabs = new[]
+                {
+                    strings.Get("Menu.Tab.Play"), strings.Get("Menu.Tab.Coop"), strings.Get("Menu.Tab.Reports"),
+                    strings.Get("Menu.Tab.Fixes"), strings.Get("Menu.Tab.Updates")
+                };
+                _tabLanguage = strings;
+            }
+            return _tabs;
+        }
+
         private static void Draw(UnityModManager.ModEntry entry)
         {
             Settings s = Main.Settings;
@@ -60,16 +74,16 @@ namespace SyncGuard.Core
                 || (Game.HasInstance && Game.Instance?.CurrentlyLoadedArea is BlueprintSpaceCombatArea);
             bool enabled = GUI.enabled;
             _changed = false;
-            _tab = GUILayout.SelectionGrid(_tab, Russian ? RussianTabs : English, 3);
+            var strings = L10n.Current;
+            _tab = GUILayout.SelectionGrid(_tab, TabLabels(strings), 3);
             GUILayout.Space(6);
             if (locked)
             {
-                GUILayout.Label(T("Leave co-op or finish the space battle to change settings.",
-                    "Чтобы изменить настройки, выйдите из кооператива или завершите космический бой."));
+                GUILayout.Label(strings.Get("Menu.Locked"));
             }
             else
             {
-                GUILayout.Label(T("Changes are saved automatically.", "Изменения сохраняются автоматически."));
+                GUILayout.Label(strings.Get("Menu.Autosave"));
             }
 
             try
@@ -78,63 +92,51 @@ namespace SyncGuard.Core
                 switch (_tab)
                 {
                     case 0:
-                        Toggle(ref s.Fixes, "Enable gameplay fixes", "Исправления игровой логики");
+                        Toggle(ref s.Fixes, strings.Get("Menu.Fixes"));
                         GUILayout.Space(6);
                         GUILayout.BeginVertical(GUI.skin.box);
-                        Toggle(ref s.AskSkipSpaceCombat, "Offer to skip space battles", "Предлагать пропуск космических боёв");
+                        Toggle(ref s.AskSkipSpaceCombat, strings.Get("Menu.AskSkipSpaceCombat"));
                         var wrap = new GUIStyle(GUI.skin.label) { wordWrap = true };
-                        GUILayout.Label(T(
-                            "We added this option because we couldn't skip space battles in our campaigns.\n"
-                            + "Choose Fight or Auto-Victory at the start of each battle. Auto-Victory defeats enemies, "
-                            + "repairs damage taken in this fight and keeps rewards. It changes the balance.",
-                            "Мы добавили эту опцию, потому что в наших кампаниях нельзя было пропустить космический бой.\n"
-                            + "Перед боем можно выбрать обычный бой или автопобеду. Автопобеда уничтожает врагов, "
-                            + "устраняет полученные в бою повреждения корабля и сохраняет награды. Это влияет на баланс."), wrap);
-                        GUILayout.Label(T("In co-op everyone must enable this option. Only the host chooses.",
-                            "В кооперативе опцию должны включить все игроки. Выбор делает только хост."), wrap);
+                        GUILayout.Label(strings.Get("Menu.SpaceBattleHelp"), wrap);
+                        GUILayout.Label(strings.Get("Menu.SpaceBattleCoop"), wrap);
                         if (!s.Fixes)
                         {
-                            GUILayout.Label(T("Requires gameplay fixes.", "Требуется включить исправления игровой логики."));
+                            GUILayout.Label(strings.Get("Menu.RequiresFixes"));
                         }
                         GUILayout.EndVertical();
                         break;
                     case 1:
-                        Toggle(ref s.AutoResync, "Automatically reload the host's state after a serious desync",
-                            "Автоматически загружать состояние хоста при серьёзном рассинхроне");
-                        Toggle(ref s.Rejoin, "Allow clients to reconnect", "Переподключение игроков");
-                        Number(ref s.RejoinWaitSeconds, 0, 60, "Host wait time (seconds)", "Ожидание игрока хостом (сек.)");
-                        Toggle(ref s.RememberRoles, "Restore character assignments", "Восстанавливать распределение персонажей");
-                        Toggle(ref s.FastSaveTransfer, "Transfer only changed save data when supported",
-                            "Передавать только изменения сохранения при поддержке всеми игроками");
-                        Toggle(ref s.ShareSaves, "Share manual and quick saves with other players",
-                            "Передавать ручные и быстрые сохранения другим игрокам");
-                        Toggle(ref s.Preflight, "Compare mods and DLC in the lobby", "Сравнивать моды и DLC в лобби");
+                        Toggle(ref s.AutoResync, strings.Get("Menu.AutoResync"));
+                        Toggle(ref s.Rejoin, strings.Get("Menu.Rejoin"));
+                        Number(ref s.RejoinWaitSeconds, 0, 60, strings.Get("Menu.RejoinWaitSeconds"));
+                        Toggle(ref s.RememberRoles, strings.Get("Menu.RememberRoles"));
+                        Toggle(ref s.FastSaveTransfer, strings.Get("Menu.FastSaveTransfer"));
+                        Toggle(ref s.ShareSaves, strings.Get("Menu.ShareSaves"));
+                        Toggle(ref s.Preflight, strings.Get("Menu.Preflight"));
                         break;
                     case 2:
-                        Toggle(ref s.DesyncReports, "Write local desync reports", "Сохранять отчёты о рассинхронизации");
-                        Number(ref s.KeepReports, 1, 100, "Reports to keep", "Количество отчётов");
-                        Toggle(ref s.StateDump, "Save full state on serious desyncs (large files)", "Полный снимок при серьёзном сбое (большие файлы)");
-                        Toggle(ref s.Trace, "Record simulation events", "Вести журнал игровых событий");
-                        Toggle(ref s.TraceStacks, "Record event call stacks", "Записывать стеки вызовов");
-                        Toggle(ref s.SessionEndReports, "Keep session-end reports", "Отчёты о завершении сессий");
-                        Toggle(ref s.Verbose, "Detailed logging", "Подробное журналирование");
+                        Toggle(ref s.DesyncReports, strings.Get("Menu.DesyncReports"));
+                        Number(ref s.KeepReports, 1, 100, strings.Get("Menu.KeepReports"));
+                        Toggle(ref s.StateDump, strings.Get("Menu.StateDump"));
+                        Toggle(ref s.Trace, strings.Get("Menu.Trace"));
+                        Toggle(ref s.TraceStacks, strings.Get("Menu.TraceStacks"));
+                        Toggle(ref s.SessionEndReports, strings.Get("Menu.SessionEndReports"));
+                        Toggle(ref s.Verbose, strings.Get("Menu.Verbose"));
                         GUILayout.Space(6);
-                        Toggle(ref s.ShareDigests, "Exchange state summaries", "Обмениваться сводками состояния");
-                        Toggle(ref s.SendToHost, "Send reports, events and the end of the game log to the host",
-                            "Отправлять хосту отчёты, события и конец игрового лога");
-                        GUILayout.Label(T("Logs can include player names and local file paths.",
-                            "В логах могут встречаться имена игроков и локальные пути."));
-                        Toggle(ref s.CollectOnHost, "Collect reports from clients when hosting", "Собирать отчёты клиентов на хосте");
+                        Toggle(ref s.ShareDigests, strings.Get("Menu.ShareDigests"));
+                        Toggle(ref s.SendToHost, strings.Get("Menu.SendToHost"));
+                        GUILayout.Label(strings.Get("Menu.LogPrivacy"));
+                        Toggle(ref s.CollectOnHost, strings.Get("Menu.CollectOnHost"));
                         break;
                     case 3:
-                        DrawFixes(s);
+                        DrawFixes(s, strings);
                         break;
                     case 4:
-                        Toggle(ref s.HotReload, "Reload changed mod files when safe", "Перезагружать мод после изменения файлов");
-                        Toggle(ref s.HotReloadNotice, "Show update notices", "Показывать уведомления об обновлении");
-                        Toggle(ref s.ShareUpdates, "Offer signed updates in the lobby", "Предлагать подписанные обновления в лобби");
-                        Toggle(ref s.AcceptUpdates, "Accept signed updates from other players", "Принимать подписанные обновления от игроков");
-                        GUILayout.Label(T("Receiving updates requires hot reload.", "Для приёма обновлений нужна перезагрузка мода."));
+                        Toggle(ref s.HotReload, strings.Get("Menu.HotReload"));
+                        Toggle(ref s.HotReloadNotice, strings.Get("Menu.HotReloadNotice"));
+                        Toggle(ref s.ShareUpdates, strings.Get("Menu.ShareUpdates"));
+                        Toggle(ref s.AcceptUpdates, strings.Get("Menu.AcceptUpdates"));
+                        GUILayout.Label(strings.Get("Menu.UpdatesRequireReload"));
                         break;
                 }
             }
@@ -156,14 +158,13 @@ namespace SyncGuard.Core
 
             if (_saveFailed)
             {
-                GUILayout.Label(T("Settings could not be saved. Check the game log.",
-                    "Не удалось сохранить настройки. Проверьте журнал игры."));
+                GUILayout.Label(strings.Get("Menu.SaveFailed"));
             }
         }
 
-        private static void Toggle(ref bool value, string en, string ru)
+        private static void Toggle(ref bool value, string label)
         {
-            bool next = GUILayout.Toggle(value, T(en, ru));
+            bool next = GUILayout.Toggle(value, label);
             if (GUI.enabled && next != value)
             {
                 value = next;
@@ -171,10 +172,10 @@ namespace SyncGuard.Core
             }
         }
 
-        private static void Number(ref int value, int min, int max, string en, string ru)
+        private static void Number(ref int value, int min, int max, string label)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(T(en, ru));
+            GUILayout.Label(label);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("−", GUILayout.Width(36)) && value > min)
             {
@@ -190,39 +191,38 @@ namespace SyncGuard.Core
             GUILayout.EndHorizontal();
         }
 
-        private static void DrawFixes(Settings s)
+        private static void DrawFixes(Settings s, Translations strings)
         {
-            GUILayout.Label(T("Shared fixes require support from everyone in the session.",
-                "Общие исправления требуют поддержки у всех игроков."));
-            Toggle(ref s.FixFrameIsolation, "Frame and UI randomness", "Случайность кадров и интерфейса");
-            Toggle(ref s.FixLoadingScreen, "Loading screen randomness", "Случайность экрана загрузки");
-            Toggle(ref s.FixVisualStreams, "Visual random streams", "Случайность визуальных эффектов");
-            Toggle(ref s.FixMapHighlightHash, "Object highlight state", "Подсветка объектов");
-            Toggle(ref s.FixProjectiles, "Starship projectile impacts", "Попадания снарядов по кораблям");
-            Toggle(ref s.FixFrustumBounds, "Camera bounds", "Границы камеры");
-            Toggle(ref s.FixDeathVisuals, "Death effects", "Эффекты смерти");
-            Toggle(ref s.FixAnimationStart, "Animation start", "Начало анимации");
-            Toggle(ref s.FixPauseScreen, "Pause during loading", "Пауза при загрузке");
-            Toggle(ref s.FixIdleVariants, "Idle animations", "Анимации ожидания");
-            Toggle(ref s.FixWeatherFade, "Weather transitions", "Смена погоды");
-            Toggle(ref s.FixErrorPath, "Unreachable paths", "Недостижимые точки пути");
-            Toggle(ref s.FixVirtualPosition, "Position previews and charge paths", "Предпросмотр позиций и пути рывка");
-            Toggle(ref s.FixAreaTransition, "Area transitions and elevators", "Переходы и лифты");
-            Toggle(ref s.FixEntityReveal, "Object visibility", "Видимость объектов");
-            Toggle(ref s.FixAreaEffectPattern, "Area effects and cover", "Зоны действия и укрытия");
+            GUILayout.Label(strings.Get("Menu.SharedFixes"));
+            Toggle(ref s.FixFrameIsolation, strings.Get("Menu.FixFrameIsolation"));
+            Toggle(ref s.FixLoadingScreen, strings.Get("Menu.FixLoadingScreen"));
+            Toggle(ref s.FixVisualStreams, strings.Get("Menu.FixVisualStreams"));
+            Toggle(ref s.FixMapHighlightHash, strings.Get("Menu.FixMapHighlightHash"));
+            Toggle(ref s.FixProjectiles, strings.Get("Menu.FixProjectiles"));
+            Toggle(ref s.FixFrustumBounds, strings.Get("Menu.FixFrustumBounds"));
+            Toggle(ref s.FixDeathVisuals, strings.Get("Menu.FixDeathVisuals"));
+            Toggle(ref s.FixAnimationStart, strings.Get("Menu.FixAnimationStart"));
+            Toggle(ref s.FixPauseScreen, strings.Get("Menu.FixPauseScreen"));
+            Toggle(ref s.FixIdleVariants, strings.Get("Menu.FixIdleVariants"));
+            Toggle(ref s.FixWeatherFade, strings.Get("Menu.FixWeatherFade"));
+            Toggle(ref s.FixErrorPath, strings.Get("Menu.FixErrorPath"));
+            Toggle(ref s.FixVirtualPosition, strings.Get("Menu.FixVirtualPosition"));
+            Toggle(ref s.FixAreaTransition, strings.Get("Menu.FixAreaTransition"));
+            Toggle(ref s.FixEntityReveal, strings.Get("Menu.FixEntityReveal"));
+            Toggle(ref s.FixAreaEffectPattern, strings.Get("Menu.FixAreaEffectPattern"));
             GUILayout.Space(6);
-            GUILayout.Label(T("Local fixes", "Локальные исправления"));
-            Toggle(ref s.FixBundleRace, "Model loading", "Загрузка моделей");
-            Toggle(ref s.FixRespec, "Character retraining", "Переобучение персонажей");
-            Toggle(ref s.FixPreviewLeak, "Preview isolation", "Изоляция предпросмотра");
-            Toggle(ref s.FixHitPolicy, "Restore standard hit rolls", "Стандартные броски на попадание");
-            Toggle(ref s.FixStatOverride, "Restore standard stat calculation", "Стандартный расчёт характеристик");
-            Toggle(ref s.FixShipWeaponSlot, "Switching ship weapons", "Переключение орудий корабля");
-            Toggle(ref s.FixPauseRotate, "Rotation while paused", "Повороты на паузе");
-            Toggle(ref s.FixConditionOverride, "Restore standard condition checks", "Стандартные проверки условий");
-            Toggle(ref s.FixMovementOverride, "Restore standard movement speed", "Стандартная скорость передвижения");
-            Toggle(ref s.FixAnimationExit, "Animation interruption", "Прерывание анимаций");
-            Toggle(ref s.FixVendorStart, "Starting trade", "Начало торговли");
+            GUILayout.Label(strings.Get("Menu.LocalFixes"));
+            Toggle(ref s.FixBundleRace, strings.Get("Menu.FixBundleRace"));
+            Toggle(ref s.FixRespec, strings.Get("Menu.FixRespec"));
+            Toggle(ref s.FixPreviewLeak, strings.Get("Menu.FixPreviewLeak"));
+            Toggle(ref s.FixHitPolicy, strings.Get("Menu.FixHitPolicy"));
+            Toggle(ref s.FixStatOverride, strings.Get("Menu.FixStatOverride"));
+            Toggle(ref s.FixShipWeaponSlot, strings.Get("Menu.FixShipWeaponSlot"));
+            Toggle(ref s.FixPauseRotate, strings.Get("Menu.FixPauseRotate"));
+            Toggle(ref s.FixConditionOverride, strings.Get("Menu.FixConditionOverride"));
+            Toggle(ref s.FixMovementOverride, strings.Get("Menu.FixMovementOverride"));
+            Toggle(ref s.FixAnimationExit, strings.Get("Menu.FixAnimationExit"));
+            Toggle(ref s.FixVendorStart, strings.Get("Menu.FixVendorStart"));
         }
     }
 }

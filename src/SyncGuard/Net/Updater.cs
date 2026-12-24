@@ -75,9 +75,7 @@ namespace SyncGuard.Net
                     Sent[player.Actor] = theirs ?? "?";
                     Collector.Send(player.Actor, 0, FileKind.Update, package);
                     Log.Info("[Update] " + player.Display + " has SyncGuard " + theirs + " and accepts updates: sending " + Main.Version + ".");
-                    HotReload.Notice(L10n.T(
-                        "SyncGuard: sending version " + Main.Version + " to " + player.Display + ". Wait for it before starting.",
-                        "SyncGuard: отправляю версию " + Main.Version + " игроку " + player.Display + ". Подождите с началом игры."));
+                    HotReload.Notice(L10n.Current.Format("Updater.Sending", Main.Version, player.Display));
                 }
             }
             catch (Exception e)
@@ -165,9 +163,7 @@ namespace SyncGuard.Net
             };
             InstallerCore.Install(Main.ModPath, files);
             Log.Info("[Update] SyncGuard " + package.Version + " received from " + sender + ", signature checked, files replaced (was " + Main.Version + ").");
-            HotReload.Notice(L10n.T(
-                "SyncGuard " + package.Version + " received from " + sender + ".",
-                "SyncGuard " + package.Version + " получен от игрока " + sender + "."));
+            HotReload.Notice(L10n.Current.Format("Updater.Received", package.Version, sender));
         }
 
         // Tells the sender when the other copy has come back with the new version.
@@ -179,9 +175,7 @@ namespace SyncGuard.Net
                 {
                     Sent[player.Actor] = Main.Version;
                     Log.Info("[Update] " + player.Display + " now runs SyncGuard " + Main.Version + ".");
-                    HotReload.Notice(L10n.T(
-                        "SyncGuard: " + player.Display + " now has version " + Main.Version + ".",
-                        "SyncGuard: у игрока " + player.Display + " теперь версия " + Main.Version + "."));
+                    HotReload.Notice(L10n.Current.Format("Updater.Installed", player.Display, Main.Version));
                 }
             }
         }

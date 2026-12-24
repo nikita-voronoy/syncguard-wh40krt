@@ -118,14 +118,14 @@ namespace SyncGuard.Net
                         Waiting[actor] = new Wait { Name = name, ReleaseAt = Time.realtimeSinceStartup + wait, LastNotice = (int)wait };
                         Log.Warn("[" + Feature + "] " + name + " lost the connection; the game waits " + (int)wait
                             + " s for the return, then goes on without them (the place stays kept for " + (KeepPlaceMilliseconds / 1000) + " s).");
-                        Tell(name + " lost the connection. Waiting " + (int)wait + " s…", name + " потерял связь. Ждём " + (int)wait + " с…");
+                        Tell(L10n.Current.Format("Rejoin.Lost", name, (int)wait));
                         return false;
                     }
 
                     // With more players the game goes on at once; a return later is met with the host's state.
                     Released[actor] = name;
                     Log.Warn("[" + Feature + "] " + name + " lost the connection; the game goes on without them. If their game reconnects, everyone loads the host's state.");
-                    Tell(name + " lost the connection. The game goes on; they can still reconnect.", name + " потерял связь. Игра продолжается; он ещё может переподключиться.");
+                    Tell(L10n.Current.Format("Rejoin.Continuing", name));
                     return true;
                 }
 
@@ -163,7 +163,7 @@ namespace SyncGuard.Net
                     && GameApi.NetState == NetGame.State.Playing)
                 {
                     Log.Warn("[" + Feature + "] the session's host left or lost connection; ending the session.");
-                    Tell("The host has left. The session is over.", "Хост покинул игру. Сессия окончена.");
+                    Tell(L10n.Current.Get("Rejoin.HostLeft"));
                     _initialHostActor = 0;
                     PhotonManager.Instance.StopPlaying("StopPlayingIfLastPlayer");
                     return;
@@ -207,7 +207,7 @@ namespace SyncGuard.Net
                         TickResend.Accept(actor, ReturnCheckSeconds + 2f);
                         int sent = TickResend.SendCopies(actor);
                         Log.Info("[" + Feature + "] " + wait.Name + " is back; sent the last " + sent + " tick message(s) again so that the game can go on where it stopped.");
-                        Tell(wait.Name + " is back.", wait.Name + " вернулся.");
+                        Tell(L10n.Current.Format("Rejoin.Returned", wait.Name));
                         return false;
                     }
 
@@ -223,14 +223,12 @@ namespace SyncGuard.Net
                     if (GameApi.OnlyOneSave)
                     {
                         Log.Warn("[" + Feature + "] " + name + " is back, but single-save (Ironman) difficulty prevents creating a co-op resync save; reload from the lobby to bring them back in.");
-                        Tell(
-                            name + " is back, but Ironman mode prevents automatic state reload. Return to the lobby to load together.",
-                            name + " вернулся, но режим одного сохранения не позволяет автоматически перезагрузить состояние. Перезайдите через лобби.");
+                        Tell(L10n.Current.Format("Rejoin.ReturnedIronman", name));
                     }
                     else
                     {
                         Log.Info("[" + Feature + "] " + name + " is back after the game went on without them; loading the host's state for everyone.");
-                        Tell(name + " is back. Loading the host's state for everyone…", name + " вернулся. Загружаю состояние хоста для всех…");
+                        Tell(L10n.Current.Format("Rejoin.ReloadForPlayer", name));
                         Resync.RequestAfterRejoin();
                     }
 
@@ -254,7 +252,7 @@ namespace SyncGuard.Net
                         + sent + " tick message(s) again so that the game can go on where it stopped.");
                     if (_sessionHost)
                     {
-                        Tell(fastName + " reconnected.", fastName + " переподключился.");
+                        Tell(L10n.Current.Format("Rejoin.Reconnected", fastName));
                     }
 
                     return false;
@@ -382,7 +380,7 @@ namespace SyncGuard.Net
                 else if (left <= wait.LastNotice - 5)
                 {
                     wait.LastNotice = left;
-                    Tell(wait.Name + " lost the connection. Waiting " + left + " s more…", wait.Name + " потерял связь. Ждём ещё " + left + " с…");
+                    Tell(L10n.Current.Format("Rejoin.StillWaiting", wait.Name, left));
                 }
             }
         }
@@ -429,14 +427,12 @@ namespace SyncGuard.Net
                 if (GameApi.OnlyOneSave)
                 {
                     Log.Warn("[" + Feature + "] the game did not move on after the return of " + back.Name + " (tick " + tick + "), and single-save difficulty prevents creating a co-op resync save.");
-                    Tell(
-                        "Could not resume where the game stopped, and Ironman mode prevents automatic reload. Return to the lobby to load together.",
-                        "Продолжить с места обрыва не удалось, а режим одного сохранения не позволяет перезагрузить состояние автоматически. Перезайдите через лобби.");
+                    Tell(L10n.Current.Get("Rejoin.ResumeFailedIronman"));
                 }
                 else
                 {
                     Log.Warn("[" + Feature + "] the game did not move on after the return of " + back.Name + " (tick " + tick + "); going on without them and loading the host's state for everyone.");
-                    Tell("Could not go on where the game stopped. Loading the host's state for everyone…", "Продолжить с места обрыва не удалось. Загружаю состояние хоста для всех…");
+                    Tell(L10n.Current.Get("Rejoin.ResumeFailed"));
                     Resync.RequestAfterRejoin();
                 }
             }
@@ -452,9 +448,7 @@ namespace SyncGuard.Net
             Waiting.Remove(actor);
             Released[actor] = wait.Name;
             Log.Warn("[" + Feature + "] " + wait.Name + " is not back (" + why + "): the game goes on without them. If their game reconnects while the place is kept, everyone loads the host's state.");
-            Tell(
-                wait.Name + " is not back. The game goes on; if they reconnect, the host's state is loaded.",
-                wait.Name + " не вернулся. Игра продолжается; если он переподключится, загрузится состояние хоста.");
+            Tell(L10n.Current.Format("Rejoin.WaitExpired", wait.Name));
             RunGameLeave(actor);
         }
 

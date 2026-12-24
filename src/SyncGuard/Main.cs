@@ -176,7 +176,7 @@ namespace SyncGuard
                     string from = ReloadedFrom;
                     ReloadedFrom = null;
                     Log.Info("SyncGuard " + Version + " was loaded without restarting the game (it replaced " + from + ").");
-                    HotReload.Notice(L10n.T("SyncGuard updated without a restart: ", "SyncGuard обновлён без перезапуска: ") + from + " -> " + Version);
+                    HotReload.Notice(L10n.Current.Format("HotReload.Updated", from, Version));
                     RefreshLobbyModList();
                 }
 

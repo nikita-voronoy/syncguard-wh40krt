@@ -34,6 +34,7 @@ internal static partial class Program
         EntityReveal(mod);
         LoadAgreement(mod);
         SettingsMenu(mod);
+        Localization(mod);
         SpaceCombatSkip(mod);
         ProjectileLaunch(mod);
         ErrorPath(mod);
