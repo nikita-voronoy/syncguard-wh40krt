@@ -33,6 +33,7 @@ internal static partial class Program
         AreaTransition(mod);
         EntityReveal(mod);
         SpaceCombatSkip(mod);
+        ProjectileLaunch(mod);
         ErrorPath(mod);
         VendorStart(mod);
         AreaEffectPattern(mod);
