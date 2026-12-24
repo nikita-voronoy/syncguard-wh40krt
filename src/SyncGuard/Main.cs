@@ -104,6 +104,15 @@ namespace SyncGuard
                 return true;
             }
 
+            // UMM may reload the mod in the lobby. During play or reconnecting, removing
+            // negotiated patches on just this machine would change the simulation.
+            if (!enable && (Rejoin.Reconnecting || (GameApi.InRoom
+                && GameApi.NetState != Kingmaker.Networking.NetGameFsm.NetGame.State.InLobby)))
+            {
+                Log.Warn("Leave the co-op session before disabling SyncGuard.");
+                return false;
+            }
+
             _active = enable;
             if (enable)
             {

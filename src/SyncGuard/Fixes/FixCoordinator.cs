@@ -1,200 +1,212 @@
+using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using HarmonyLib;
+using Kingmaker;
+using Kingmaker.EntitySystem.Persistence;
+using Kingmaker.Networking;
 using Kingmaker.Networking.NetGameFsm;
 using SyncGuard.Core;
-using SyncGuard.Diagnostics;
 using SyncGuard.Logic;
 using SyncGuard.Net;
-using UnityEngine;
+using UnityModManagerNet;
 
 namespace SyncGuard.Fixes
 {
     /// <summary>
-    /// Makes every machine in a session run the same set of fixes.
-    ///
-    /// The host decides. When a load is announced the host takes the fixes that every player
-    /// has announced and sends the list to the clients that run the mod. A client activates
-    /// exactly the list it was sent and nothing on its own judgement. If no list ever arrives
-    /// (the host has no mod) a client stays as it entered the room: without negotiated fixes,
-    /// as the unmodified game. If a player joined without the mod, or his announcement has not
-    /// reached the host yet, the list is empty for everyone.
-    ///
-    /// Nobody switches at the announcement itself: the machine that starts a load is still
-    /// simulating then, and the others have not been told. Each machine switches once it is
-    /// inside the game's loading process (FixSchedule has the reasons and the rules).
+    /// In 1.7.2.2549 LoadSave carries no game payload. Its sender may be a client.
+    /// UploadSave waits for every receiver's RequestSave. Validate before that request
+    /// and apply at LoadGameLocal, after a successful transfer on either path.
     /// </summary>
     internal static class FixCoordinator
     {
-        private static readonly FixSchedule Schedule = new FixSchedule();
-        private static readonly Dictionary<int, string> VersionTold = new Dictionary<int, string>();
-        private static int _epoch;
-        private static int _acceptedEpoch;
-        private static byte[]? _lastDecision;
+        private const string Id = FixSchedule.Capability;
+        // UMM can replace the assembly in the same lobby, with the same actor number.
+        // Its reload code restores annotated public static fields by name before Poll.
+        [SaveOnReload]
+        public static int LastSequence;
+        private static FixSchedule Schedule = new FixSchedule();
+        public static bool Installed { get; private set; }
 
         public static void Install()
         {
-            ModChannel.Received -= OnMessage;
-            ModChannel.Received += OnMessage;
-        }
-
-        public static void Uninstall()
-        {
-            ModChannel.Received -= OnMessage;
-            Reset();
-        }
-
-        /// <summary>
-        /// As the host, twice a second: a client whose copy of the mod has been replaced since it was told the
-        /// fixes (a new version from another player, loaded in the lobby) has forgotten what it was told. Seen
-        /// live: the client loaded the new version a second after the host had sent the list for the load that
-        /// was starting, ran that load without fixes, and the game reported a desync at once. It is told again.
-        /// </summary>
-        public static void PollHost(IReadOnlyList<PlayerRef> players)
-        {
-            if (!GameApi.IsHost || _lastDecision == null)
+            if (Installed)
             {
                 return;
             }
 
-            foreach (PlayerRef player in players)
+            if (typeof(Game).Module.ModuleVersionId != new Guid("fbec8826-6309-47cd-b032-e97bcf69ae4a"))
             {
-                if (player.IsLocal || player.IsInactive || !VersionTold.TryGetValue(player.Actor, out string? told))
-                {
-                    continue;
-                }
-
-                string now = PeerRegistry.VersionOf(player.Actor) ?? string.Empty;
-                if (now.Length > 0 && now != told)
-                {
-                    VersionTold[player.Actor] = now;
-                    ModChannel.Send(player.Actor, _lastDecision);
-                    Log.Info("[Fixes] " + player.Display + " now runs SyncGuard " + now + "; the fix list of this session was sent to it again.");
-                }
+                Log.Warn("[Fixes] Unreviewed game module. Shared fixes will stay off.");
+                return;
             }
+
+            Schedule = new FixSchedule(LastSequence);
+            Installed = SafePatcher.Prefix(Id,
+                AccessTools.Method(typeof(MessageNetManager), nameof(MessageNetManager.OnMessage),
+                    new[] { typeof(byte), typeof(int), typeof(ReadOnlySpan<byte>) }),
+                AccessTools.Method(typeof(FixCoordinator), nameof(BeforeMessage)))
+                && SafePatcher.Prefix(Id,
+                    AccessTools.Method(typeof(SaveNetManager), nameof(SaveNetManager.DownloadSave),
+                        new[] { typeof(PhotonActorNumber), typeof(CancellationToken) }),
+                    AccessTools.Method(typeof(FixCoordinator), nameof(BeforeDownload)))
+                && SafePatcher.Prefix(Id,
+                    AccessTools.Method(typeof(Game), nameof(Game.LoadGameLocal), new[] { typeof(SaveInfo), typeof(Action) }),
+                    AccessTools.Method(typeof(FixCoordinator), nameof(BeforeLoad)))
+                && SafePatcher.PrefixAndPostfix(Id,
+                    AccessTools.Method(typeof(PhotonManager), nameof(PhotonManager.SendMessageToOthers),
+                        new[] { typeof(byte), typeof(byte[]), typeof(int), typeof(int) }),
+                    AccessTools.Method(typeof(FixCoordinator), nameof(BeforeBroadcast)),
+                    AccessTools.Method(typeof(FixCoordinator), nameof(AfterBroadcast)));
+
+            if (!Installed)
+            {
+                Log.Warn("[Fixes] The save transfer hooks are unavailable. Shared fixes will stay off.");
+            }
+        }
+
+        public static void Uninstall()
+        {
+            Installed = false;
+            Reset();
         }
 
         public static void Reset()
         {
             Schedule.Reset();
-            VersionTold.Clear();
-            _acceptedEpoch = 0;
-            _lastDecision = null;
             FixRegistry.Unlatch();
         }
 
-        /// <summary>
-        /// Called on the frame the game announces a load on this machine (its session state
-        /// changes). This machine may go on simulating for a while yet, so nothing is switched.
-        /// </summary>
-        public static void OnLoadAnnounced(IReadOnlyList<PlayerRef> players)
-        {
-            if (GameApi.IsHost)
-            {
-                // Decided and sent at once: the list should be with the clients before they stop simulating.
-                Schedule.AnnounceAsHost(DecideAsHost(players));
-            }
-            else if (GameApi.HostActor > 0 && !PeerRegistry.TryGet(GameApi.HostActor, out _))
-            {
-                // Host does not run SyncGuard (e.g. after host migration to an unmodded peer): run without negotiated fixes.
-                Schedule.AnnounceAsHost(new List<string>());
-            }
-            else
-            {
-                Schedule.AnnounceAsClient(Time.realtimeSinceStartup);
-            }
-        }
+        public static void Cancel() => Schedule.Cancel();
 
-        /// <summary>Called on the first frame this machine is inside the loading process of an announced load.</summary>
-        public static void OnLoadingBegan()
+        private static int[] Participants(List<PeerCaps?>? caps)
         {
-            bool waiting = Schedule.WaitingForHost;
-            List<string>? set = Schedule.LoadingBegan();
-            if (set != null)
+            // Use the same Photon roster as CloseRoom, including Rejoin's filtering of
+            // inactive slots. A newly connected player may not yet have a PlayerInfo.
+            var actors = new List<int>();
+            PhotonManager photon = PhotonManager.Instance;
+            foreach (var player in photon.GetActorNumbersAtStart() ?? Array.Empty<PhotonActorNumber>())
             {
-                FixRegistry.Latch(set);
-            }
-            else if (waiting)
-            {
-                Log.Info("[Fixes] no list from the host for this load yet; the fixes stay as they are until it arrives:\n"
-                    + FixRegistry.Describe().TrimEnd('\n'));
-            }
-        }
-
-        /// <summary>Called when an announced load did not happen and the session goes on.</summary>
-        public static void OnLoadAborted()
-        {
-            Schedule.LoadAborted();
-        }
-
-        private static List<string> DecideAsHost(IReadOnlyList<PlayerRef> players)
-        {
-            var caps = new List<PeerCaps?>();
-            var moddedPeers = new List<int>();
-            foreach (PlayerRef player in players)
-            {
-                if (player.IsInactive)
+                if (!player.IsValid)
                 {
-                    continue;
+                    continue; // The game prepends PhotonActorNumber.Invalid.
                 }
 
-                if (player.IsLocal)
+                int actor = player.ActorNumber;
+                actors.Add(actor);
+                if (caps != null)
                 {
-                    caps.Add(PeerRegistry.Local);
+                    caps.Add(actor == photon.LocalClientId ? PeerRegistry.Local : PeerRegistry.ReadCurrent(actor));
                 }
-                else if (PeerRegistry.TryGet(player.Actor, out PeerCaps? remote))
+            }
+            return actors.ToArray();
+        }
+
+        private static bool BeforeBroadcast(byte __0, ref byte[]? __1, ref int __2, ref int __3,
+            ref bool __result, out bool __state)
+        {
+            __state = false;
+            if (__0 != MessageNetManager.PacketType.LoadSave || !Installed || !PhotonManager.Save.InProcess)
+            {
+                return true;
+            }
+            try
+            {
+                // Never replace data put there by another mod.
+                if (__3 != 0)
                 {
-                    caps.Add(remote);
-                    moddedPeers.Add(player.Actor);
+                    Log.Warn("[Fixes] Another patch has filled LoadSave. Cancelling this conflicting transfer.");
+                    Schedule.Cancel();
+                    __result = false;
+                    return false;
+                }
+
+                var caps = new List<PeerCaps?>();
+                int[] actors = Participants(caps);
+                int local = PhotonManager.Instance.LocalClientId;
+                var packet = Schedule.PrepareUpload(local, actors, caps, FixRegistry.Offered());
+                LastSequence = Schedule.LastSequence;
+                SaveTransfer.PrepareUpload(local, actors, caps);
+                __state = true;
+                if (packet.Length > 0)
+                {
+                    __1 = packet;
+                    __2 = 0;
+                    __3 = packet.Length;
                 }
                 else
                 {
-                    caps.Add(null);
+                    Log.Info("[Fixes] No common load protocol. Shared fixes off for this load.");
                 }
+                return true;
             }
-
-            List<string> set = FixSetMessage.Intersect(FixRegistry.Offered(), Negotiation.CommonFeatures(caps));
-            byte[] message = new FixSetMessage(++_epoch, set).Encode();
-            _lastDecision = message;
-            foreach (int actor in moddedPeers)
+            catch (Exception e)
             {
-                ModChannel.Send(actor, message);
-                VersionTold[actor] = PeerRegistry.VersionOf(actor) ?? string.Empty;
+                Schedule.Cancel();
+                Log.Error("[Fixes] Cannot prepare the load decision", e);
+                __result = false; // UploadSave raises its normal SendMessageFailException.
+                return false;
             }
-
-            return set;
         }
 
-        private static void OnMessage(int actor, WireMessage type, byte[] framed)
+        private static void AfterBroadcast(bool __result, bool __state)
         {
-            if (type != WireMessage.FixSet || GameApi.IsHost || actor != GameApi.HostActor)
+            if (__state)
+            {
+                Schedule.Sent(__result);
+            }
+        }
+
+        private static void BeforeMessage(byte __0, int __1, ReadOnlySpan<byte> __2)
+        {
+            if (__0 == MessageNetManager.PacketType.LoadSave && Installed)
+            {
+                Schedule.Observe(__1, __2);
+            }
+        }
+
+        private static bool BeforeDownload(SaveNetManager __instance, PhotonActorNumber __0,
+            ref Task<SaveNetManager.SaveReceiveData> __result)
+        {
+            if (!Installed || __instance.InProcess)
+            {
+                return true;
+            }
+
+            try
+            {
+                if (Schedule.BeginDownload(__0.ActorNumber, Participants(null), FixRegistry.Offered()))
+                {
+                    return true;
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Error("[Fixes] Could not validate the save sender", e);
+            }
+
+            Log.Warn("[Fixes] Missing or incompatible decision from the save sender. Load cancelled.");
+            __result = Task.FromException<SaveNetManager.SaveReceiveData>(
+                new SendMessageFailException("SyncGuard could not validate the save sender's fix list."));
+            return false;
+        }
+
+        private static void BeforeLoad()
+        {
+            if (!Installed || !GameApi.InRoom)
             {
                 return;
             }
-
-            if (!FixSetMessage.TryDecode(framed, framed.Length, out FixSetMessage? message) || message!.Epoch < _acceptedEpoch)
+            NetGame.State state = GameApi.NetState;
+            if (state == NetGame.State.UploadSaveAndStartLoading || state == NetGame.State.DownloadSaveAndLoading)
             {
-                return;
-            }
-
-            _acceptedEpoch = message.Epoch;
-
-            // Never more than this machine can do; the host only lists what we announced, so this
-            // normally changes nothing.
-            List<string> set = FixSetMessage.Intersect(message!.Ids, FixRegistry.Offered());
-            if (set.Count != message.Ids.Count)
-            {
-                Log.Warn("[Fixes] the host listed fixes this machine cannot run; the session may not stay in sync.");
-            }
-
-            HostListAction action = Schedule.HostList(
-                set, Time.realtimeSinceStartup, Recorder.Loading, GameApi.NetState == NetGame.State.Playing);
-            if (action == HostListAction.ApplyLate)
-            {
-                Log.Warn("[Fixes] the host's fix list arrived after loading had finished; applying it now.");
-            }
-
-            if (action != HostListAction.Keep)
-            {
-                FixRegistry.Latch(set);
+                List<string>? fixes = Schedule.Commit();
+                if (fixes == null)
+                {
+                    throw new SendMessageFailException("SyncGuard has no decision for this save transfer.");
+                }
+                FixRegistry.Latch(fixes);
             }
         }
     }

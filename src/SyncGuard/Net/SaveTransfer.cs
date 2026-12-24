@@ -69,17 +69,14 @@ namespace SyncGuard.Net
 
         public static bool Busy => Volatile.Read(ref _activeWorkers) > 0;
 
-        /// <summary>The other players as of the last look, for the worker thread that prepares a transfer.</summary>
+        /// <summary>The actual recipients when LoadSave was sent, for the worker that packs this save.</summary>
         private sealed class Targets
         {
-            public Targets(bool allDifference, bool allBrotli, List<SaveHoldings> holdings)
+            public Targets(bool allBrotli, List<SaveHoldings> holdings)
             {
-                AllDifference = allDifference;
                 AllBrotli = allBrotli;
                 Holdings = holdings;
             }
-
-            public bool AllDifference { get; }
 
             public bool AllBrotli { get; }
 
@@ -203,6 +200,41 @@ namespace SyncGuard.Net
             Announced.Clear();
         }
 
+        // Called on the main thread just before the reliable LoadSave. The worker can
+        // start before the next lobby poll. Never reuse that poll's list of players.
+        public static void PrepareUpload(int local, int[] actors, IReadOnlyList<PeerCaps?> caps)
+        {
+            _targets = Offered && _store != null ? SelectTargets(local, actors, caps) : null;
+        }
+
+        private static Targets? SelectTargets(int local, int[] actors, IReadOnlyList<PeerCaps?> caps)
+        {
+            if (actors.Length != caps.Count || Array.IndexOf(actors, local) < 0)
+            {
+                return null;
+            }
+
+            bool allBrotli = true;
+            var holdings = new List<SaveHoldings>();
+            for (int i = 0; i < actors.Length; i++)
+            {
+                int actor = actors[i];
+                if (actor == local)
+                {
+                    continue;
+                }
+
+                PeerCaps? peer = caps[i];
+                if (peer == null || peer.Protocol != PeerCaps.CurrentProtocol || !peer.Has(Features.SaveDifference))
+                {
+                    return null;
+                }
+                allBrotli &= peer.Has(Features.SaveBrotli);
+                holdings.Add(PeerHoldings.TryGetValue(actor, out SaveHoldings? held) ? held : NothingHeld);
+            }
+            return holdings.Count > 0 ? new Targets(allBrotli, holdings) : null;
+        }
+
         /// <summary>Twice a second in a room, on the main thread.</summary>
         public static void Poll(IReadOnlyList<PlayerRef> players)
         {
@@ -213,45 +245,11 @@ namespace SyncGuard.Net
                 return;
             }
 
-            // Who the next save would go to, and what each of them can take.
-            int others = 0;
-            int capable = 0;
-            bool allBrotli = true;
-            var holdings = new List<SaveHoldings>();
-            for (int i = 0; i < players.Count; i++)
-            {
-                PlayerRef player = players[i];
-                if (player.IsLocal || player.IsInactive)
-                {
-                    continue;
-                }
-
-                others++;
-                capable += PeerRegistry.Has(player.Actor, Features.SaveDifference) ? 1 : 0;
-                allBrotli &= PeerRegistry.Has(player.Actor, Features.SaveBrotli);
-                holdings.Add(PeerHoldings.TryGetValue(player.Actor, out SaveHoldings? held) ? held : NothingHeld);
-            }
-
-            _targets = others > 0 ? new Targets(capable == others, allBrotli, holdings) : null;
-
-            // Not hosting, with someone here who could send a save this way: this machine's own newest save
-            // is read once, in the background, so that what it shares with the host's save need not travel.
-            if (!_ownSaveRead && capable > 0 && !GameApi.IsHost)
-            {
-                _ownSaveRead = true;
-                InBackground(ReadOwnSave);
-            }
-
             // Tell each of them what is kept here, once, and again whenever that changes. Announce cached
             // saves right away so a host who starts within a second of joining still sends a difference;
             // SaveStore keeps any evicted base as .old for ten minutes for rebuilding, and ReadOwnSave sends
             // a refreshed announcement as soon as it finishes importing any new local save.
             Announcement? announcement = _announcement;
-            if (announcement == null)
-            {
-                return;
-            }
-
             for (int i = 0; i < players.Count; i++)
             {
                 PlayerRef player = players[i];
@@ -260,7 +258,14 @@ namespace SyncGuard.Net
                     continue;
                 }
 
-                if (Announced.TryGetValue(player.Actor, out int told) && told == announcement.Number)
+                // A client can use its newest autosave as a base even before receiving a save.
+                if (!_ownSaveRead && !GameApi.IsHost)
+                {
+                    _ownSaveRead = true;
+                    InBackground(ReadOwnSave);
+                }
+
+                if (announcement == null || (Announced.TryGetValue(player.Actor, out int told) && told == announcement.Number))
                 {
                     continue;
                 }
@@ -324,7 +329,7 @@ namespace SyncGuard.Net
         {
             Targets? targets = _targets;
             SaveStore? store = _store;
-            if (!Offered || store == null || targets == null || !targets.AllDifference)
+            if (!Offered || store == null || targets == null)
             {
                 return;
             }

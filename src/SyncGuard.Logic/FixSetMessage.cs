@@ -5,7 +5,7 @@ using System.Text;
 namespace SyncGuard.Logic
 {
     /// <summary>
-    /// The host's decision about which fixes are active for the session that is about to load.
+    /// The save sender's decision about which fixes are active for the session that is about to load.
     /// Clients do not decide for themselves: two machines that each work out "what everyone
     /// has" from their own view of the room can disagree for a moment, and a fix that is
     /// active on one machine only is itself a desync. One machine decides, the others follow.
@@ -30,7 +30,7 @@ namespace SyncGuard.Logic
             Ids = list;
         }
 
-        /// <summary>Counts the host's loads, so a receiver can tell a newer decision from an older one.</summary>
+        /// <summary>Counts the sender's loads, so a receiver can tell a newer decision from an older one.</summary>
         public int Epoch { get; }
 
         public IReadOnlyList<string> Ids { get; }
