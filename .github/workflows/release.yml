@@ -89,6 +89,15 @@ jobs:
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
       - name: Run logic tests
         run: dotnet run --project tests/SyncGuard.Logic.Tests
+      - name: Assemble the signed update for this tag
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if [ -f "signatures/$VERSION.sig" ]; then
+            dotnet run --project tools/SyncGuard.Pack -- assemble dist/SyncGuard "signatures/$VERSION.sig"
+          else
+            echo "::warning::No signature for $VERSION. This release will require manual installation."
+          fi
       - name: Build Windows installer and zip
         run: dotnet build installer/SyncGuard.Setup -c Release -p:BuildProjectReferences=false
       - name: Verify release artifacts

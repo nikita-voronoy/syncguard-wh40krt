@@ -169,6 +169,12 @@ namespace SyncGuard.Setup
                 TryDelete(Path.Combine(targetDir, ordered[i].Key + OldSuffix));
             }
 
+            // A local recovery copy can also come from a manual DLL-only install without symbols.
+            if (!ordered.Exists(file => file.Key == "SyncGuard.pdb"))
+            {
+                TryDelete(Path.Combine(targetDir, "SyncGuard.pdb"));
+            }
+
             // An optional file that this version did not bring belonged to the version it replaced.
             foreach (string optional in OptionalPayloadFiles)
             {
@@ -221,6 +227,7 @@ namespace SyncGuard.Setup
                 DeleteIfExists(Path.Combine(targetDir, optional + OldSuffix));
             }
 
+            UpdateBackup.Remove(targetDir);
             DeleteIfExists(Path.Combine(targetDir, SettingsFile));
             foreach (string cache in Directory.GetFiles(targetDir, CachePattern))
             {

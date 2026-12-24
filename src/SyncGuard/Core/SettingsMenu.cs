@@ -10,7 +10,7 @@ using Warhammer.SpaceCombat.Blueprints;
 namespace SyncGuard.Core
 {
     /// <summary>Drawn inside UMM's own scroll view. Only edit settings between sessions.</summary>
-    internal static class SettingsMenu
+    internal static partial class SettingsMenu
     {
         private static Translations? _tabLanguage;
         private static string[] _tabs = Array.Empty<string>();
@@ -18,8 +18,13 @@ namespace SyncGuard.Core
         private static bool _changed;
         private static bool _saveFailed;
 
+        public static bool SaveFailed => _saveFailed;
+        public static bool ReadFailed { get; private set; }
+
         public static void Bind(UnityModManager.ModEntry entry)
         {
+            ReadFailed = false;
+            _saveFailed = false;
             entry.OnGUI = Draw;
             // UMM calls this before replacing the DLL. A clean panel must not undo
             // changes made on disk by the installer while the game was running.
@@ -34,6 +39,7 @@ namespace SyncGuard.Core
 
         public static void ReadOnly(UnityModManager.ModEntry entry)
         {
+            ReadFailed = true;
             entry.OnSaveGUI = null;
             entry.OnGUI = _ => GUILayout.Label(L10n.Current.Get("Menu.ReadFailed"));
         }
@@ -132,10 +138,14 @@ namespace SyncGuard.Core
                         DrawFixes(s, strings);
                         break;
                     case 4:
+                        DrawUpdates(s, strings);
+                        GUILayout.Space(10);
                         Toggle(ref s.HotReload, strings.Get("Menu.HotReload"));
                         Toggle(ref s.HotReloadNotice, strings.Get("Menu.HotReloadNotice"));
                         Toggle(ref s.ShareUpdates, strings.Get("Menu.ShareUpdates"));
+                        GUI.enabled = enabled && !locked && GitHubUpdates.AllowPeers;
                         Toggle(ref s.AcceptUpdates, strings.Get("Menu.AcceptUpdates"));
+                        GUI.enabled = enabled && !locked;
                         GUILayout.Label(strings.Get("Menu.UpdatesRequireReload"));
                         break;
                 }

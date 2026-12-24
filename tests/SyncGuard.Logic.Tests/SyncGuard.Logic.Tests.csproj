@@ -20,6 +20,7 @@
   <ItemGroup>
     <Compile Include="../../src/SyncGuard.Logic/**/*.cs" LinkBase="Logic" />
     <Compile Include="../../installer/SyncGuard.Setup/InstallerCore.cs" LinkBase="Installer" />
+    <Compile Include="../../installer/SyncGuard.Setup/UpdateBackup.cs" LinkBase="Installer" />
   </ItemGroup>
 
 </Project>

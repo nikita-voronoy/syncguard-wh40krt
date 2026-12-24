@@ -2,3 +2,6 @@
 *.bat text eol=crlf
 *.sh  text eol=lf
 installer/package/README.txt text eol=crlf
+# The signed release body includes the exact manifest bytes.
+dist/SyncGuard/Info.json text eol=lf
+signatures/*.sig text eol=lf

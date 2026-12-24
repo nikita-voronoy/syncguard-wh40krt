@@ -24,12 +24,22 @@ Ready-to-install builds are published on the **[Releases](https://github.com/nik
 
 - `SyncGuard-<version>-Setup.exe` — single-file Windows installer;
 - `SyncGuard-<version>.zip` — manual install archive with `install.bat` / `uninstall.bat` for Windows and `install.sh` for Linux / Steam Deck;
-- `SyncGuard.update` — optional package for sharing updates in the lobby, included only when the author signs the update. The installer and ZIP work without it.
+- `SyncGuard.update` — signed package for automatic GitHub updates and lobby transfers. The installer and ZIP also work without it.
 - `SHA256SUMS.txt` — release checksums.
 
 Install SyncGuard **for every player in the co-op session** and restart the game. In `GameLogFull.txt`, look for `SyncGuard <version> on game <build>` followed by the list of available fixes.
 
 More: [Build, install, tests](#build-install-tests), [Transfer the mod to another player](#transfer-the-mod-to-another-player).
+
+## GitHub updates and rollback
+
+Open **Ctrl+F10 → SyncGuard → Updates** outside a co-op room. Starting with 0.8.0, SyncGuard checks the latest stable GitHub release once at startup by default. You can turn that check off. The updater sends no reports, saves or account IDs. No GitHub login is needed.
+
+- **Install new signed stable releases on exit** is opt-in. A verified download waits in memory until you quit normally. You can cancel before quitting. A crash or forced exit discards the download. Restart to run the new version.
+- **Choose version…** opens release history. Review the notes and confirm your choice. A rollback locks the version and turns off accepting updates from players. To resume, clear the lock and re-enable peer updates if wanted. Versions before 0.8.0 need a manual upgrade.
+- **Restore local backup** restores the previous files and settings, even offline. If the game cannot start, close it and run the 0.8.0 or newer installer with `/restore` on Windows or run `sh install.sh restore` from the unpacked ZIP on Linux / Steam Deck. This requires a backup in `SyncGuard/PreviousVersion`.
+
+Incomplete downloads, invalid signatures and mismatched versions are rejected. The only ZIP accepted by the picker is the exact 0.7.0 archive for an explicit downgrade. Its SHA-256 is pinned in SyncGuard. Other releases without a signed package require manual installation.
 
 ## Space battle settings
 
@@ -55,6 +65,7 @@ Thank you — your support helps find and fix new causes of desyncs.
 
 ## Contents
 
+- [GitHub updates and rollback](#github-updates-and-rollback)
 - [Space battle settings](#space-battle-settings)
 - [Requirements](#requirements)
 - [What gets fixed](#what-gets-fixed)
@@ -236,7 +247,7 @@ dotnet build installer/SyncGuard.Setup -c Release
 
 This produces in `dist`:
 
-- `SyncGuard-<version>-Setup.exe` — single-file Windows installer (no admin rights; installs/updates/uninstalls; `/uninstall`, `/quiet`, `/dir=<game data dir>`);
+- `SyncGuard-<version>-Setup.exe` — single-file Windows installer (no admin rights; installs/updates/uninstalls; `/restore`, `/uninstall`, `/quiet`, `/dir=<game data dir>`);
 - `SyncGuard-<version>.zip` — mod folder, Windows/Linux install scripts and `README.txt`.
 
 The installer works on the .NET Framework built into Windows 10/11 and is unsigned, so SmartScreen warns on first launch ("More info" → "Run anyway"). It was verified under Proton/wine and Linux scripts; real Windows GUI has not been tested.

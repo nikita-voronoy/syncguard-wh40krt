@@ -16,6 +16,7 @@ namespace SyncGuard.Setup
     /// rights, no registry, no network, nothing started afterwards.
     ///
     ///   SyncGuard-Setup.exe                install or update (asks before replacing or removing)
+    ///   SyncGuard-Setup.exe /restore       restore the last backup without loading the game
     ///   SyncGuard-Setup.exe /uninstall     remove the mod
     ///   SyncGuard-Setup.exe /quiet         no windows; messages go to the standard streams
     ///   SyncGuard-Setup.exe /dir=PATH      use PATH as the game's data folder instead of the default
@@ -47,6 +48,7 @@ namespace SyncGuard.Setup
         private static int Main(string[] args)
         {
             bool uninstall = false;
+            bool restore = false;
             bool help = false;
             string? unknown = null;
             string? gameData = null;
@@ -55,6 +57,10 @@ namespace SyncGuard.Setup
                 if (IsSwitch(arg, "quiet"))
                 {
                     _quiet = true;
+                }
+                else if (IsSwitch(arg, "restore"))
+                {
+                    restore = true;
                 }
                 else if (IsSwitch(arg, "uninstall"))
                 {
@@ -103,7 +109,13 @@ namespace SyncGuard.Setup
                     return Done;
                 }
 
-                return Run(gameData, uninstall);
+                if (restore && (uninstall || _acceptUpdates != null))
+                {
+                    Say(Text.Get("Setup.Usage"), MessageBoxIcon.Warning);
+                    return Failed;
+                }
+
+                return Run(gameData, uninstall, restore);
             }
             catch (Exception e)
             {
@@ -112,7 +124,7 @@ namespace SyncGuard.Setup
             }
         }
 
-        private static int Run(string? customGameData, bool uninstall)
+        private static int Run(string? customGameData, bool uninstall, bool restore)
         {
             string gameData = customGameData == null || customGameData.Length == 0
                 ? InstallerCore.GameDataDir(LocalLow())
@@ -124,6 +136,26 @@ namespace SyncGuard.Setup
             }
 
             string target = InstallerCore.TargetDir(gameData);
+            if (restore)
+            {
+                string? previous = UpdateBackup.VersionAt(target);
+                if (previous == null)
+                {
+                    Say(Text.Get("Setup.NoBackup"), MessageBoxIcon.Warning);
+                    return Failed;
+                }
+
+                if ((!_quiet && MessageBox.Show(Text.Format("Setup.Restore", previous), Title, MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) || !WaitForGameToClose())
+                {
+                    return Cancelled;
+                }
+
+                InstallerCore.Install(target, UpdateBackup.Read(target));
+                Say(Text.Format("Setup.Restored", previous), MessageBoxIcon.Information);
+                return Done;
+            }
+
             string? installed = InstallerCore.InstalledVersion(target);
             string version = InstallerCore.ReadVersion(Encoding.UTF8.GetString(ReadPayload("Info.json"))) ?? "?";
 
@@ -204,7 +236,15 @@ namespace SyncGuard.Setup
                 InstallerCore.SetAcceptUpdates(target, accept.Value);
             }
 
-            InstallerCore.Install(target, files);
+            if (installed != null && installed != version
+                && File.Exists(Path.Combine(target, "SyncGuard.dll")))
+            {
+                UpdateBackup.Install(target, installed, files, pin: false);
+            }
+            else
+            {
+                InstallerCore.Install(target, files);
+            }
 
             if (accept != null && !whileRunning)
             {
