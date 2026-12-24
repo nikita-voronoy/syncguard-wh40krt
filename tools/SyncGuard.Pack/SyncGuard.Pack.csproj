@@ -8,6 +8,8 @@
       keygen  [private key file] [C# file for the public key]
       pack    [private key file] [version] [output] [SyncGuard.dll] [SyncGuard.pdb] [Info.json]
       check   [package] [C# file with the public key]
+      sign    [mod directory] [detached signature file] [private key file]
+      assemble [mod directory] [detached signature file]
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -18,6 +20,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/SyncGuard/Core/UpdateKey.cs" Link="Core/UpdateKey.cs" />
     <Compile Include="../../src/SyncGuard.Logic/UpdatePackage.cs" Link="Logic/UpdatePackage.cs" />
   </ItemGroup>
 

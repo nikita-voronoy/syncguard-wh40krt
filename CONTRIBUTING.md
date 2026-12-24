@@ -43,7 +43,18 @@ When a bump is needed, the release workflow writes the version, mod manifest, ch
 
 Use the [latest release](https://github.com/nikita-voronoy/syncguard-wh40krt/releases/latest) for the current version. The version in `main` is a development baseline. To reproduce a published package or sign its matching `SyncGuard.update`, check out the release tag. Never move an existing release tag. To retry a failed publication, rerun the failed job against the same tag.
 
-Fetch the history and tags before running `python3 tools/release_version.py --dry-run` to preview the next release. Automatic builds omit the optional peer update when the maintainer's signature is unavailable.
+Fetch the history and tags before running `python3 tools/release_version.py --dry-run` to preview the next release. Unsigned releases remain available for manual installation.
+
+### Signing a stable update
+
+Only the maintainer signs an exact, tested build. Keep the private key on the signing machine. For a signed release, match `ModVersion` in `Directory.Build.props` to the predicted release number before building. Confirm that the manifest, DLL and PDB in `dist/SyncGuard` are the tested files. For 0.8.0 the commands are
+
+```sh
+dotnet run --project tools/SyncGuard.Pack -- sign dist/SyncGuard signatures/0.8.0.sig keys/update-signing.pem
+dotnet run --project tools/SyncGuard.Pack -- assemble dist/SyncGuard signatures/0.8.0.sig
+```
+
+Commit the detached signature with the tracked payload. The assembly command uses only public information. It checks the signature over the version and all three files before creating `SyncGuard.update`. CI uses this command before packaging. A change to any signed byte requires a new signature. Keep historical signatures unchanged. Never sign a different build with a released version number. To contribute without the key, submit source changes for the maintainer to build before release.
 
 ## Translations
 

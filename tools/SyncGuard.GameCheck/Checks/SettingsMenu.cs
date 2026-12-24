@@ -68,6 +68,16 @@ internal static partial class Program
             Expect((int)revision.GetValue(migrated) == 2 && !(bool)skip.GetValue(migrated),
                 "UMM reads the migrated file with the battle prompt disabled");
 
+            FieldInfo checkReleases = settings.GetField("CheckGitHub");
+            FieldInfo install = settings.GetField("InstallGitHub");
+            FieldInfo pin = settings.GetField("LockVersion");
+            Expect((bool)checkReleases.GetValue(migrated) && !(bool)install.GetValue(migrated)
+                && !(bool)pin.GetValue(migrated), "legacy settings enable checks but never grant installation consent");
+            install.SetValue(current.GetValue(null), true);
+            pin.SetValue(current.GetValue(null), true);
+            Type updates = mod.GetType("SyncGuard.Net.GitHubUpdates", true);
+            Expect(!(bool)updates.GetProperty("AllowPeers").GetValue(null), "the version lock blocks lobby packages");
+
             // Exercise replacing the file after an explicit opt-in, then simulate another launch.
             skip.SetValue(current.GetValue(null), true);
             saveChanges.Invoke(null, args);
@@ -77,6 +87,14 @@ internal static partial class Program
                 && !(bool)settings.GetField("ShareSaves").GetValue(saved)
                 && (int)settings.GetField("RejoinWaitSeconds").GetValue(saved) == 37,
                 "UMM round-trip preserves an explicit opt-in and leaves other preferences intact");
+            Expect((bool)install.GetValue(saved) && (bool)pin.GetValue(saved), "UMM saves GitHub opt-in and lock independently");
+            Type release = mod.GetType("SyncGuard.Logic.GitHubRelease", true);
+            byte[] json = System.Text.Encoding.UTF8.GetBytes("{\"tag_name\":\"v1.2.3\",\"draft\":false,\"prerelease\":false,"
+                + "\"assets\":[{\"name\":\"SyncGuard.update\",\"state\":\"uploaded\",\"size\":512}]}");
+            object latest = release.GetMethod("Latest").Invoke(null, new object[] { json });
+            Expect((string)release.GetProperty("Version").GetValue(latest) == "1.2.3"
+                && (bool)release.GetMethod("CanAutoInstall").Invoke(latest, new object[] { "1.2.2", true, false }),
+                "the game runtime can read a stable GitHub release and its signed asset metadata");
             Expect(Directory.GetFiles(folder).Length == 1, "replacing Settings.xml leaves no temporary files");
             string external = "<Settings><AcceptUpdates>false</AcceptUpdates></Settings>";
             File.WriteAllText(file, external);

@@ -30,6 +30,9 @@ namespace SyncGuard.Net
     {
         private const float MinSecondsBetweenInstalls = 10f;
 
+        public static bool CanReceive => Main.Settings.AcceptUpdates && Main.Settings.HotReload
+            && HotReload.Available && GitHubUpdates.AllowPeers;
+
         private static readonly RsaPublicKey Key = RsaPublicKey.FromBase64(UpdateKey.Modulus, UpdateKey.Exponent);
         private static readonly FileAssembler Incoming = new FileAssembler(UpdatePackage.MaxBytes);
         private static readonly Dictionary<int, string> Sent = new Dictionary<int, string>();
@@ -87,7 +90,7 @@ namespace SyncGuard.Net
         /// <summary>A part of a package has arrived from another player.</summary>
         public static void OnPart(int actor, FilePart part)
         {
-            if (!Main.Settings.AcceptUpdates)
+            if (!CanReceive || GameApi.NetState != NetGame.State.InLobby)
             {
                 return;
             }
@@ -161,7 +164,7 @@ namespace SyncGuard.Net
             {
                 new KeyValuePair<string, byte[]>(UpdatePackage.FileName, bytes),
             };
-            InstallerCore.Install(Main.ModPath, files);
+            UpdateBackup.Install(Main.ModPath, onDisk, files, pin: false);
             Log.Info("[Update] SyncGuard " + package.Version + " received from " + sender + ", signature checked, files replaced (was " + Main.Version + ").");
             HotReload.Notice(L10n.Current.Format("Updater.Received", package.Version, sender));
         }

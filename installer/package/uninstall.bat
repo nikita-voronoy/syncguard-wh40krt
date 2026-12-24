@@ -14,6 +14,10 @@ if not errorlevel 1 goto running
 
 del /Q "%DST%\SyncGuard.dll" "%DST%\SyncGuard.pdb" "%DST%\Info.json" "%DST%\SyncGuard.update" "%DST%\Settings.xml" >nul 2>nul
 del /Q "%DST%\*.new" "%DST%\*.old" "%DST%\SyncGuard.dll.*.cache*" >nul 2>nul
+for %%D in (PreviousVersion PreviousVersion.new PreviousVersion.old) do (
+    for %%F in (Info.json SyncGuard.dll SyncGuard.pdb Settings.xml SyncGuard.update SHA256SUMS) do del /Q "%DST%\%%D\%%F" >nul 2>nul
+    rmdir "%DST%\%%D" >nul 2>nul
+)
 rmdir "%DST%" >nul 2>nul
 if exist "%DST%\SyncGuard.dll" goto removefailed
 

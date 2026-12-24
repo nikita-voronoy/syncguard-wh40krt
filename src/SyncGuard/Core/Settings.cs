@@ -188,6 +188,14 @@ namespace SyncGuard.Core
         /// </summary>
         public bool AcceptUpdates;
 
+        /// <summary>One public GitHub release check after start-up. Installation is a separate opt-in.</summary>
+        public bool CheckGitHub = true;
+
+        public bool InstallGitHub;
+
+        /// <summary>Pause both GitHub auto-install and accepting packages in the lobby.</summary>
+        public bool LockVersion;
+
         /// <summary>
         /// Send and take the save between players as a difference against the one that travelled last,
         /// packed with Brotli, when every player in the room has this. Each machine keeps the last few

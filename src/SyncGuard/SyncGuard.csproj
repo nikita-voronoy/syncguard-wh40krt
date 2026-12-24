@@ -49,6 +49,7 @@
 
     <!-- The installer's way of replacing the mod's files (all or nothing), used for updates received from another player. -->
     <Compile Include="../../installer/SyncGuard.Setup/InstallerCore.cs" LinkBase="Installer" />
+    <Compile Include="../../installer/SyncGuard.Setup/UpdateBackup.cs" LinkBase="Installer" />
   </ItemGroup>
 
   <ItemGroup>

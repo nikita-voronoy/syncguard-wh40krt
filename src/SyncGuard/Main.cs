@@ -64,7 +64,7 @@ namespace SyncGuard
             }
 
             Log.Verbose = Settings.Verbose;
-            if (Settings.Upgrade())
+            if (!SettingsMenu.ReadFailed && Settings.Upgrade())
             {
                 SettingsMenu.SaveChanges(modEntry);
             }
@@ -119,6 +119,10 @@ namespace SyncGuard
                 // Patches go in now, at start-up, before the game compiles the code that calls the
                 // patched methods. They do nothing until a session activates a fix.
                 FixRegistry.InstallAll();
+                if (!SettingsMenu.ReadFailed)
+                {
+                    GitHubUpdates.Start();
+                }
                 if (Settings.Trace)
                 {
                     try
@@ -190,6 +194,7 @@ namespace SyncGuard
                 _lastPoll = now;
                 long pollStarted = Stopwatch.GetTimestamp();
                 SessionWatcher.Poll();
+                GitHubUpdates.Poll();
                 Perf.Poll(Stopwatch.GetTimestamp() - pollStarted);
             }
             catch (Exception e)
@@ -206,6 +211,7 @@ namespace SyncGuard
         {
             try
             {
+                GitHubUpdates.Stop();
                 PeerRegistry.Withdraw();
                 Recorder.SetEnabled(false);
                 Recorder.Reset();

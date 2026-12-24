@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using SyncGuard.Core;
 using SyncGuard.Logic;
 
 namespace SyncGuard.Pack
@@ -30,12 +32,22 @@ namespace SyncGuard.Pack
                     return Pack(args[1], args[2], args[3], new[] { args[4], args[5], args[6] });
                 }
 
+                if (args.Length == 4 && args[0] == "sign")
+                {
+                    return Release(args[1], args[2], args[3]);
+                }
+
+                if (args.Length == 3 && args[0] == "assemble")
+                {
+                    return Release(args[1], args[2], null);
+                }
+
                 if (args.Length == 3 && args[0] == "check")
                 {
                     return CheckPackage(args[1], args[2]);
                 }
 
-                Console.Error.WriteLine("usage: keygen <private key> <public key .cs> | pack <private key> <version> <output> <dll> <pdb> <Info.json> | check <package> <public key .cs>");
+                Console.Error.WriteLine("usage: keygen <private key> <public key .cs> | pack <private key> <version> <output> <dll> <pdb> <Info.json> | check <package> <public key .cs> | sign <mod folder> <signature> <private key> | assemble <mod folder> <signature>");
                 return 2;
             }
             catch (Exception e)
@@ -109,6 +121,59 @@ namespace SyncGuard.Pack
 
             File.WriteAllBytes(output, package);
             Console.WriteLine("Signed update package " + version + ": " + output + " (" + package.Length + " bytes)");
+            return 0;
+        }
+
+        // The maintainer signs once, offline. CI has only the detached signature and must reproduce
+        // exactly the same body after version assignment, including symbols and Info.json bytes.
+        private static int Release(string directory, string signaturePath, string? privatePath)
+        {
+            var files = new List<KeyValuePair<string, byte[]>>();
+            foreach (string name in UpdatePackage.Files)
+            {
+                files.Add(new KeyValuePair<string, byte[]>(name, File.ReadAllBytes(Path.Combine(directory, name))));
+            }
+
+            using var info = JsonDocument.Parse(files[2].Value);
+            string version = info.RootElement.GetProperty("Version").GetString() ?? "";
+            if (info.RootElement.GetProperty("Id").GetString() != "SyncGuard" || !Version.TryParse(version, out _)
+                || Path.GetFileName(signaturePath) != version + ".sig")
+            {
+                throw new InvalidDataException("Expected a SyncGuard manifest and a matching version.sig.");
+            }
+
+            byte[] body = UpdatePackage.Body(version, files);
+            byte[] signature;
+            if (privatePath != null)
+            {
+                using RSA rsa = RSA.Create();
+                rsa.ImportFromPem(File.ReadAllText(privatePath));
+                signature = rsa.SignData(body, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            }
+            else
+            {
+                signature = Convert.FromBase64String(File.ReadAllText(signaturePath));
+            }
+
+            byte[] bytes = UpdatePackage.Assemble(body, signature);
+            var key = RsaPublicKey.FromBase64(UpdateKey.Modulus, UpdateKey.Exponent);
+            if (UpdatePackage.Open(bytes, key, out string problem) == null)
+            {
+                throw new InvalidDataException("Cannot verify this release: " + problem);
+            }
+
+            if (privatePath != null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(signaturePath))!);
+                File.WriteAllText(signaturePath, Convert.ToBase64String(signature) + "\n");
+                Console.WriteLine("Signed the exact SyncGuard " + version + " payload.");
+            }
+            else
+            {
+                File.WriteAllBytes(Path.Combine(directory, UpdatePackage.FileName), bytes);
+                Console.WriteLine("Reconstructed and verified SyncGuard.update for " + version);
+            }
+
             return 0;
         }
 

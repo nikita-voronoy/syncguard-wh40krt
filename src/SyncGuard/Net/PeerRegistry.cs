@@ -95,7 +95,7 @@ namespace SyncGuard.Net
                     }
                 }
 
-                if (Main.Settings.AcceptUpdates && Main.Settings.HotReload && HotReload.Available)
+                if (Updater.CanReceive)
                 {
                     features.Add(Features.UpdateAccept);
                 }

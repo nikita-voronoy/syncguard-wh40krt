@@ -5,6 +5,8 @@ __pycache__/
 dist/*
 !dist/SyncGuard/
 !dist/SyncGuard/**
+# The release job reconstructs this binary from the tracked signature.
+dist/SyncGuard/SyncGuard.update
 *.user
 .vs/
 .idea/
