@@ -1,5 +1,6 @@
 blank_issues_enabled: true
+# GitHub provides the private vulnerability report link when reporting is enabled.
 contact_links:
-  - name: Report a security vulnerability privately
-    url: https://github.com/nikita-voronoy/syncguard-wh40krt/security/advisories/new
-    about: Send a confidential report to the maintainer.
+  - name: Download the latest release
+    url: https://github.com/nikita-voronoy/syncguard-wh40krt/releases/latest
+    about: Get the Windows installer, ZIP archive and checksums.
