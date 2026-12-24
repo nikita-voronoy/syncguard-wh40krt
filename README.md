@@ -6,9 +6,11 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/nikita-voronoy/syncguard-wh40krt/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/nikita-voronoy/syncguard-wh40krt/actions/workflows/ci.yml)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-nick_voronoy-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/nick_voronoy)
 
-**SyncGuard** is a co-op **desync guard mod for Warhammer 40,000: Rogue Trader**. It removes the causes of state divergence between players: isolates frame-driven and UI code from synchronized random streams, repairs game bugs in area loading, navigation and transitions, normalizes local-only state leaks, and collects evidence with a cause analysis if a desync still happens.
+**SyncGuard** helps prevent co-op desyncs in **Warhammer 40,000: Rogue Trader**. It keeps UI and visual effects from consuming shared random numbers, fixes problems during area transitions and collects diagnostic reports when players fall out of sync.
 
-**Current version:** `0.6.28` · **Game:** Warhammer 40,000: Rogue Trader `1.7.2` · **Platforms:** Windows, Linux / Steam Deck (Proton)
+Space battles play as usual by default. The optional [space battle prompt](#space-battle-settings) lets you choose an automatic victory in single-player or co-op.
+
+**Current version:** `0.6.28` · **Game:** Warhammer 40,000: Rogue Trader `1.7.2.2549` · **Platforms:** Windows, Linux / Steam Deck (Proton)
 
 ## Download and install
 
@@ -16,12 +18,24 @@ Ready-to-install builds are published on the **[Releases](https://github.com/nik
 
 - `SyncGuard-<version>-Setup.exe` — single-file Windows installer;
 - `SyncGuard-<version>.zip` — manual install archive with `install.bat` / `uninstall.bat` for Windows and `install.sh` for Linux / Steam Deck;
-- `SyncGuard.update` — signed update package used by the mod's peer-to-peer updater;
+- `SyncGuard.update` — optional package for sharing updates in the lobby, included only when the author signs the update. The installer and ZIP work without it.
 - `SHA256SUMS.txt` — release checksums.
 
-Install the mod **for every player in the co-op session**. The mod has no in-game window or buttons: put it in and forget it; settings live in `Settings.xml` next to the mod. Restart the game after installation. A successful load is logged as `[SyncGuard] Active.` in `GameLogFull.txt`.
+Install SyncGuard **for every player in the co-op session** and restart the game. In `GameLogFull.txt`, look for `SyncGuard <version> on game <build>` followed by the list of available fixes.
 
 More: [Build, install, tests](#build-install-tests), [Transfer the mod to another player](#transfer-the-mod-to-another-player).
+
+## Space battle settings
+
+In our campaigns, we sometimes wanted to skip a space battle and get back to the story. The game gave us no way to do that, so we added a choice at the start of each battle.
+
+**Offer to skip space battles** is off on a fresh install and when older settings are migrated, even if a previous default set `AskSkipSpaceCombat` to `true`. Leave it off to fight as usual without a prompt.
+
+1. Open **Unity Mod Manager** (default **Ctrl+F10**) and select the gear next to **SyncGuard**. Change settings outside co-op rooms and space battles. Changes are saved immediately to `Settings.xml`.
+2. On the **Play** tab, leave **Enable gameplay fixes** on and select **Offer to skip space battles**. In co-op, every player must enable it before hosting or joining the room.
+3. At the start of a space battle, choose **Fight** or **Auto-Victory**. In single-player you decide. In co-op only the host sees the prompt, and the choice applies to everyone.
+
+**Auto-Victory changes game balance.** It grants full rewards and repairs damage your ship took during that battle. Enabling the prompt alone never skips a fight.
 
 ## Support the project
 
@@ -33,6 +47,7 @@ Thank you — your support helps find and fix new causes of desyncs.
 
 ## Contents
 
+- [Space battle settings](#space-battle-settings)
 - [Requirements](#requirements)
 - [What gets fixed](#what-gets-fixed)
 - [How fixes are enabled](#how-fixes-are-enabled)
@@ -48,10 +63,10 @@ Thank you — your support helps find and fix new causes of desyncs.
 
 ## Requirements
 
-1. **Invisible to the player.** No windows, buttons or prompts. The mod is install-and-forget; the only configuration is `Settings.xml` next to the mod.
-2. **Prevent desyncs instead of treating them.** SyncGuard removes the causes in the game itself.
-3. **Compatible with any other mod** on either side and harmless to players who do not run it.
-4. **Evidence is collected on the host.** On a desync, the client's report, event journal and game-log tail are sent automatically to the host and stored next to the host's own files.
+1. **Automatic fixes.** The default settings enable desync fixes without requiring you to open a menu.
+2. **Recovery.** If a desync still occurs, SyncGuard can resync players to the host's state.
+3. **Shared settings.** Players use the set of simulation fixes that everyone supports and has enabled. Other mods that change game logic can still cause desyncs.
+4. **Reports and saves.** By default, clients send desync reports, event journals and recent log entries to the host. Logs can include player names and file paths. Review sharing under **Reports** and manual and quick save sharing under **Co-op**.
 
 ## What gets fixed
 
@@ -63,7 +78,7 @@ The game synchronizes not only the world state but also its random number genera
 | `rng.loading-screen/1` | The loading screen chooses its picture/tip from a synchronized stream; the draw count depends on DLC, death counter, input device | Level loading |
 | `hash.visual-streams/1` | Eight purely visual random streams are hashed into the shared state | Attacks, unit deaths, loading |
 | `hash.map-highlight/1` | `WasHighlightedOnReveal` is local UI state but is included in `MapObjectEntity.GetHash128` | Map objects revealed at different times |
-| `rng.projectile-launch/1` | Projectile launch consumes a different number of random values depending on loaded effect locators | Attacks |
+| `rng.projectile-launch/2` | The mod keeps the shared random stream in sync when a shot picks a point on a ship’s hull. The game handles infantry targets as usual. | Ship combat |
 | `sim.frustum-bounds/1` | "Is the unit on screen" is computed in simulation from visual model bounds that depend on asset loading; affects sleeping units | Loading, screen edges |
 | `sim.death-visuals/1` | Death visuals consume the unit's own random stream and `View`, and write dismemberment cancellation into unit state; depends on frame time and personal gore settings | Attacks, unit deaths |
 | `rng.animation-start/1` | Random animation phase is assigned from a unit's own stream only when its model is loaded | Loading, mode switches |
@@ -81,7 +96,6 @@ The game synchronizes not only the world state but also its random number genera
 | `sync.area-transition/1` | Area transitions/elevators dispatch one synchronized command; cutscene anchors and sleeping units ignore local GPU fog | Area transitions, lifts, cutscenes |
 | `sim.entity-reveal/1` | `EntityVisibilityForPlayerController` sets shared `m_IsRevealed` from local GPU fog; now visibility uses synchronized cameras and party/ship range | Area load, containers and objects at visibility edges |
 | `sim.area-effect-pattern/2` | Area-effect patterns and navmesh: deterministic graph/collider flush, static scenes pinned before `ScanNavMesh`, pattern rebuild on graph changes | Areas with covers and destructibles |
-| `space.skip-combat/1` | Optional host prompt on entering a space battle: fight manually or take a synchronized automatic victory with full rewards | Space battles |
 | `sim.pause-screen/1` | Pause is a shared command, but the game refuses to pause while a loading screen (only on the saving machine) is visible and never retries | Saving during cutscene/pause |
 | `sync.respec/2` | ToyBox respec runs locally and its "Respec from Level 0/15/35" changes the depth per machine; the mod runs the original game respec and negotiates depth | Talent reset |
 | `sync.ship-weapon/1` | The space-combat weapon-slot button switches to weapon 0 locally when the active ability is detached; now sent as a synchronized game command | Space combat ship selection |
@@ -94,26 +108,21 @@ Full game-code rationale for every fix is in the XML comment of the correspondin
 
 ## How fixes are enabled
 
-A fix changes what simulation computes, so enabling it on one machine only would itself cause a desync:
+On game build `1.7.2.2549`, the player who starts a load sends the list of shared fixes with the game's `LoadSave` command. The list includes only the fixes that every player supports and has enabled. This lets all players apply the same set when loading a save.
 
-- patches are installed at game start-up but do nothing until the fix is enabled;
-- the **host decides** the session set: it intersects fixes offered by every player and sends the list; clients enable exactly that list;
-- the set switches only once a machine has entered the loading process and is no longer simulating; announcing a load is not enough, because the machine that started it may still simulate for about a second;
-- a client that has no host list when loading starts keeps its current set until the list arrives;
-- if any player lacks the mod (or disabled a fix), negotiated fixes stay off and the game behaves as unmodified;
-- single-machine repairs (`load.bundle-race/1`, `sync.respec/2`, `sim.preview-leak/3`, `sim.hit-policy/1`, `sync.ship-weapon/1`, `sync.vendor-start/1`, etc.) are active while in a co-op room and need no agreement.
+If a player lacks SyncGuard, uses an older version without this protocol, or runs an unrecognized game build, negotiated fixes stay off. This also disables the co-op space battle prompt (`space.skip-combat/1`). Local repairs and diagnostics can still run.
 
-What was enabled is logged in `GameLogFull.txt` as `[Fixes] set for this session`.
+For loads that support negotiation, check `GameLogFull.txt` for `[Fixes] set for this session`. A missing or inconsistent decision in a negotiated transfer can cancel the load.
 
 ## Compatibility with other mods
 
-- Harmony patches are prefixes/postfixes on game methods; no game method is rewritten. The original is skipped only for unmistakably mod-owned input: mod network messages; respec started outside the game update during a session; a second background bundle request while the same bundle is loading; a hidden UI copy acting on a real unit.
+- SyncGuard uses Harmony to run code before and after game methods. Some patches can skip the original call, for example when a UI copy of a character tries to act on a real unit.
 - The mod attaches to the game's desync detector through its own handler lists and polls public session state.
 - Nothing is sent to players without the mod; the unmodified game ignores the unknown player property with one log line.
-- The mod uses its own signed Photon event code `173` (the game uses 1–41, MultiplayerStability uses 100).
-- If a game update removes a field or method, only the dependent part stays off.
+- SyncGuard uses Photon event code `173` for its own messages.
+- A game update can disable shared fixes or individual repairs that depend on a changed method or field.
 
-The mod cannot promise to cancel a divergence if another mod changes game logic on only one machine. It names such mods in the report, including the per-method list `Game logic patched by other mods on this machine`. The one exception where a foreign change is overridden is the attack hit policy (`sim.hit-policy/1`); consequently ToyBox's "all attacks hit" cheat does not work in co-op.
+The report lists game methods affected by other mods under `Game logic patched by other mods on this machine`. With the corresponding repairs enabled in co-op, SyncGuard restores the game's own calculations for hit rolls, stats, conditions and movement speed. This can override other mods' settings, including ToyBox's “all attacks hit”.
 
 ## What stays on disk after a desync
 
@@ -168,11 +177,12 @@ If the game crashes or is closed mid-session, a marker `SyncGuard/session.marker
 
 ## Quality-of-life networking features
 
-- **Hot reload / updates:** a new `SyncGuard.dll` is picked up without restarting the game; while in a co-op room it waits until leaving. Since 0.6.4 the mod can receive a newer signed version from another player in the lobby (`AcceptUpdates`, off by default; the installer asks).
-- **Automatic resync:** after a serious desync the host saves its current state and sends it to everyone (fast resync path with Brotli, usually 1–2 s); the game's desync dialog is suppressed when the host handles it. Progress is not lost — the host state at the moment of desync is loaded. Resync waits up to 90 s for a safe save moment (not during enemy turn, dialog or cutscene), otherwise shows the usual dialog. It stops automatically until leaving the room if a desync returns within 45 s after resync or after three resyncs in 10 minutes. Controlled by `AutoResync`.
+- **Hot reload.** With `HotReload` enabled, SyncGuard can load a replacement DLL without restarting the game, including in the lobby before a session starts. During play it waits for the co-op session to end and any transfers to finish.
+- **Updates from other players.** On the **Updates** tab, enable `AcceptUpdates` before joining a room to receive newer signed versions in the lobby. This is off by default and requires hot reload. A player can offer their version only if `ShareUpdates` is enabled and they have the matching signed `SyncGuard.update` package.
+- **Automatic resync:** after a serious desync the host saves its current state and sends it to everyone (fast resync path with Brotli, usually 1–2 s); the game's desync dialog is suppressed when the host handles it. Everyone loads the host's save. Changes seen only on a client can be lost. Resync waits up to 90 s for a safe save moment (not during enemy turn, dialog or cutscene), otherwise shows the usual dialog. It stops automatically until leaving the room if a desync returns within 45 s after resync or after three resyncs in 10 minutes. Controlled by `AutoResync`.
 - **Shared saves:** every manual/quick save in co-op can be sent to other modded players in the background (`ShareSaves`).
 - **Fast save transfer:** sends only missing/changed save files as a delta, verified by checksums, packed with Brotli when all players support it. Cache lives in `SyncGuard/SaveCache` (up to 5–9 MB files); disable with `FastSaveTransfer`.
-- **Reconnect without leaving to the menu:** if a client connection breaks, both machines keep the session and reconnect for up to three minutes (`Rejoin`, `RejoinWaitSeconds`); a player returning later during the relay window gets the host's state.
+- **Reconnection.** The relay can hold a disconnected client's place for up to three minutes. By default the host waits up to 15 seconds if no other client is active. A later return can require loading the host's state (`Rejoin`, `RejoinWaitSeconds`).
 - **Character roles memory:** the host remembers which player plays which character per campaign and player and restores roles after a reload that lost them (`RememberRoles`).
 
 ## Performance
@@ -187,7 +197,7 @@ Requires .NET SDK 10 and an installed copy of the game. The mod compiles against
 dotnet build src/SyncGuard -c Release
 ```
 
-The ready mod is produced in `dist/SyncGuard`. To install, copy that folder into the game's `UnityModManager` folder while the game is closed, or run:
+The built mod is in `dist/SyncGuard`. Without the author's signing key the build omits `SyncGuard.update` and removes any leftover copy from this folder. To install, copy the folder into the game's `UnityModManager` directory while the game is closed, or run the following command.
 
 ```bash
 dotnet build src/SyncGuard -c Release -t:Deploy
@@ -199,7 +209,7 @@ On Linux `Deploy` refuses to overwrite the installed mod while `WH40KRT.exe` is 
 dotnet run --project tests/SyncGuard.Logic.Tests
 ```
 
-These 166 game-independent tests cover logic and installer file operations. Game-coupled patch installation and critical branches are checked by `tools/SyncGuard.GameCheck` against the game assemblies. See `CHANGELOG.md` for release notes and verification results.
+The game-independent tests cover logic and installer file operations. `tools/SyncGuard.GameCheck` checks patch installation and critical branches against the game assemblies. See `CHANGELOG.md` for release notes and verification results.
 
 ## Transfer the mod to another player
 

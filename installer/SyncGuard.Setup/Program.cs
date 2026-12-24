@@ -245,19 +245,21 @@ namespace SyncGuard.Setup
 
             string when = whileRunning
                 ? T(
-                    "The game is running: the mod loads the new version by itself, without a restart. It does so within a few seconds, or, if you are in a co-op room, as soon as you leave it.",
-                    "Игра запущена: мод сам загрузит новую версию, без перезапуска. Это занимает несколько секунд; если вы в кооперативной комнате, он сделает это, как только вы из неё выйдете.")
+                    "With hot reload enabled, the mod can update in the lobby. During co-op play it waits until the session ends. If hot reload is off, restart the game.",
+                    "Если горячая перезагрузка включена, мод может обновиться в лобби. Во время кооперативной игры он дождётся окончания партии. Если горячая перезагрузка выключена, перезапустите игру.")
                 : T(
                     "The mod switches itself on the next time the game starts.",
                     "Мод включится сам при следующем запуске игры.");
             Say(
                 headline + T(
                     "\n\nMod folder:\n" + target + "\n\n" + when
-                        + " There is nothing to set up, and nothing to see in the game."
-                        + "\n\nIts fixes work only when every player of the session has the mod.",
+                        + "\n\nInstall SyncGuard for every co-op player. Before hosting or joining, open Unity Mod Manager (default Ctrl+F10) and select the gear next to SyncGuard."
+                        + "\n\nSpace battles play as usual by default. If you enable the optional prompt, you can choose Auto-Victory. This changes game balance by granting full rewards and repairing damage your ship took in that battle."
+                        + " In co-op, everyone must enable the prompt and the host chooses for the group.",
                     "\n\nПапка мода:\n" + target + "\n\n" + when
-                        + " Настраивать ничего не нужно, в самой игре он не виден."
-                        + "\n\nИсправления работают, только когда мод стоит у всех игроков сессии."),
+                        + "\n\nУстановите SyncGuard всем участникам кооператива. До создания комнаты или подключения откройте Unity Mod Manager (по умолчанию Ctrl+F10) и нажмите на шестерёнку рядом с SyncGuard."
+                        + "\n\nПо умолчанию космические бои проходят как обычно. По желанию можно включить предложение пропустить бой. Автопобеда даёт полную награду и устраняет полученные в этом бою повреждения корабля. Это меняет баланс игры."
+                        + " В кооперативе опцию должны включить все участники, а решение принимает хост."),
                 MessageBoxIcon.Information);
             return Done;
         }
