@@ -1,5 +1,31 @@
 # SyncGuard changelog
 
+## 0.7.0 - 2026-12-24
+
+### Features
+
+- **i18n:** load mod text from XML and follow the active game locale
+- **umm:** add settings and make space battle auto-victory opt-in
+
+### Fixes
+
+- **saves:** preserve co-op save previews and replace shared slots safely
+- **net:** bind shared fixes and save recipients to each LoadSave
+- **rng:** preserve native unit shots and isolate starship hull draws
+
+### Refactoring
+
+- **setup:** embed installer translations and validate both sets of catalogs
+
+### Documentation
+
+- explain shared save previews and transfer limits in the mod and installer
+- explain language selection and how to add a translation
+- explain space battle rewards, opt-in and co-op setup
+
+### Tests
+
+- **saves:** exercise both game packers and restore the offline transfer check
 ## 0.6.28 - 2026-12-24
 
 ### Fixes

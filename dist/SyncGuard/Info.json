@@ -2,7 +2,7 @@
   "Id": "SyncGuard",
   "DisplayName": "SyncGuard",
   "Author": "Nick Voronoy",
-  "Version": "0.6.28",
+  "Version": "0.7.0",
   "ManagerVersion": "0.25.0",
   "Requirements": [],
   "AssemblyName": "SyncGuard.dll",
