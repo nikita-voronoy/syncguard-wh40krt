@@ -1,5 +1,24 @@
 # SyncGuard changelog
 
+## 0.8.0 - 2026-12-24
+
+### Features
+
+- **updates:** install signed GitHub releases on exit and support pinned rollback
+
+### Documentation
+
+- document protected branches, licenses and issue reporting
+
+### CI
+
+- publish tagged release snapshots without pushing to main
+
+### Chores
+
+- **issues:** link downloads and use GitHub's built-in private reporting entry
+- **github:** add co-op issue forms, private reporting and review guidance
+
 ## 0.7.0 - 2026-12-24
 
 ### Features
