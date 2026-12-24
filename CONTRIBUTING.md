@@ -10,18 +10,18 @@ Branch from the current `main` in this repository or your fork. Use a short desc
 
 Keep the branch up to date, resolve review threads and wait for **Logic tests** and **Release packages**. The maintainer can merge without a second approver. For a squash merge, use the PR title as the commit subject. A regular merge preserves each commit for version calculation. GitHub removes merged source branches in this repository automatically.
 
-Never commit saves, full logs, signing keys or game assemblies. If the mod changes, rebuild the tracked DLL and PDB locally with the installed game and put the generated files in a separate build commit for review. CI builds the installer and ZIP from this tracked payload. It cannot compile the game-dependent DLL.
+Keep saves, full logs, signing keys and game assemblies out of Git. For source changes, test locally with the installed game. Leave the tracked development binaries and existing signatures untouched. CI tests game-independent code and checks the development packages. The maintainer builds fresh release binaries from reviewed source.
 
 ## Commit messages
 
-This repository uses **Conventional Commits** and derives release versions automatically in CI.
+This repository uses **Conventional Commits** to calculate stable release versions.
 Every commit message must match:
 
 ```text
 <type>(<optional scope>): <description>
 ```
 
-The release workflow parses commits since the previous `v*` tag on every push to `main`:
+The local publisher and GitHub Actions use commits since the previous published release.
 
 | Commit type | Version bump |
 |---|---|
@@ -39,22 +39,11 @@ docs: update Ukrainian README
 ci(release): publish packages from conventional commits
 ```
 
-When a bump is needed, the release workflow writes the version, mod manifest, changelog and release notes into a release commit based on the merged revision. It pushes only its `vX.Y.Z` tag. The protected `main` branch receives changes through PRs. The tag points to the exact sources and manifest used for packaging.
+## Publishing a stable update
 
-Use the [latest release](https://github.com/nikita-voronoy/syncguard-wh40krt/releases/latest) for the current version. The version in `main` is a development baseline. To reproduce a published package or sign its matching `SyncGuard.update`, check out the release tag. Never move an existing release tag. To retry a failed publication, rerun the failed job against the same tag.
+After code review and merge, the maintainer runs `./release publish` from a clean Linux checkout of `main`. Use `./release check` for an offline build and tests without signing. Ordinary pushes, tags and pull requests never publish stable releases.
 
-Fetch the history and tags before running `python3 tools/release_version.py --dry-run` to preview the next release. Unsigned releases remain available for manual installation.
-
-### Signing a stable update
-
-Only the maintainer signs an exact, tested build. Keep the private key on the signing machine. For a signed release, match `ModVersion` in `Directory.Build.props` to the predicted release number before building. Confirm that the manifest, DLL and PDB in `dist/SyncGuard` are the tested files. For 0.8.0 the commands are
-
-```sh
-dotnet run --project tools/SyncGuard.Pack -- sign dist/SyncGuard signatures/0.8.0.sig keys/update-signing.pem
-dotnet run --project tools/SyncGuard.Pack -- assemble dist/SyncGuard signatures/0.8.0.sig
-```
-
-Commit the detached signature with the tracked payload. The assembly command uses only public information. It checks the signature over the version and all three files before creating `SyncGuard.update`. CI uses this command before packaging. A change to any signed byte requires a new signature. Keep historical signatures unchanged. Never sign a different build with a released version number. To contribute without the key, submit source changes for the maintainer to build before release.
+See [Publishing and recovery](docs/publishing.md) for the one-time setup, approval, protected reservations, retry and retirement. The version tag identifies the exact release commit. The tracked files in `main` are a development baseline.
 
 ## Translations
 

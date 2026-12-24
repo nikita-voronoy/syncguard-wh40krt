@@ -1,131 +1,65 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
-    tags:
-      - "v*"
-
-# Serialize version assignment. A release tag points at its own metadata commit.
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Reserved release commit SHA
+        type: string
+        required: true
+      draft_id:
+        description: Draft release ID
+        type: string
+        required: true
+      update_sha256:
+        description: SHA-256 of the approved signed update
+        type: string
+        required: true
 
 permissions:
   contents: read
 
-jobs:
-  version:
-    name: Calculate version
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    outputs:
-      changed: ${{ steps.bump.outputs.changed }}
-      tag: ${{ steps.bump.outputs.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: true
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "10.0.x"
-      - name: Run logic tests
-        run: dotnet run --project tests/SyncGuard.Logic.Tests
-      - name: Run release version tests
-        run: python3 -m unittest discover -s tests -p 'test_*.py'
-      - name: Bump version from Conventional Commits
-        id: bump
-        run: python3 tools/release_version.py --apply
-      - name: Commit and tag the new version
-        if: steps.bump.outputs.changed == 'true'
-        env:
-          VERSION: ${{ steps.bump.outputs.version }}
-          TAG: ${{ steps.bump.outputs.tag }}
-        run: |
-          python3 tools/check-version.py --tag "$TAG"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Directory.Build.props dist/SyncGuard/Info.json CHANGELOG.md "docs/releases/${VERSION}.md"
-          if git ls-files --error-unmatch dist/SyncGuard/SyncGuard.update >/dev/null 2>&1; then
-            git add -u -- dist/SyncGuard/SyncGuard.update
-          fi
-          git commit -m "chore(release): ${TAG}"
-          git tag -a "${TAG}" -m "SyncGuard ${VERSION}"
-          git push origin "refs/tags/${TAG}"
+concurrency:
+  group: syncguard-stable
+  cancel-in-progress: false
 
-  release:
-    name: Publish GitHub release
-    needs: [version]
-    if: |
-      !cancelled() && (
-        github.ref_type == 'tag' ||
-        (needs.version.result == 'success' && needs.version.outputs.changed == 'true')
-      )
+jobs:
+  verify:
+    if: >-
+      github.repository == 'nikita-voronoy/syncguard-wh40krt' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.ref_type == 'tag' && github.ref || format('refs/tags/{0}', needs.version.outputs.tag) }}
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
-      - name: Resolve release version
-        id: meta
-        env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || needs.version.outputs.tag }}
-        run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          python3 tools/check-version.py --tag "${TAG}"
-          VERSION="$(python3 tools/check-version.py --print)"
-          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
-          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
-      - name: Run logic tests
-        run: dotnet run --project tests/SyncGuard.Logic.Tests
-      - name: Assemble the signed update for this tag
-        env:
-          VERSION: ${{ steps.meta.outputs.version }}
-        run: |
-          if [ -f "signatures/$VERSION.sig" ]; then
-            dotnet run --project tools/SyncGuard.Pack -- assemble dist/SyncGuard "signatures/$VERSION.sig"
-          else
-            echo "::warning::No signature for $VERSION. This release will require manual installation."
-          fi
-      - name: Build Windows installer and zip
-        run: dotnet build installer/SyncGuard.Setup -c Release -p:BuildProjectReferences=false
-      - name: Verify release artifacts
-        run: |
-          VERSION='${{ steps.meta.outputs.version }}'
-          python3 tools/check-package.py
-          FILES=("dist/SyncGuard-${VERSION}-Setup.exe" "dist/SyncGuard-${VERSION}.zip")
-          if [ -f "dist/SyncGuard/SyncGuard.update" ]; then
-            FILES+=("dist/SyncGuard/SyncGuard.update")
-          fi
-          sha256sum "${FILES[@]}" > dist/SHA256SUMS.txt
-      - name: Publish the verified tag
+      - run: dotnet run --project tests/SyncGuard.Logic.Tests
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Verify the reserved commit, build installers and complete the draft
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION='${{ steps.meta.outputs.version }}'
-          TAG='${{ steps.meta.outputs.tag }}'
-          TITLE="SyncGuard ${VERSION}"
-          NOTES_ARGS=(--generate-notes)
-          if [ -f "docs/releases/${VERSION}.md" ]; then
-            NOTES_ARGS=(--notes-file "docs/releases/${VERSION}.md")
-          fi
-          ASSETS=(
-            "dist/SyncGuard-${VERSION}-Setup.exe"
-            "dist/SyncGuard-${VERSION}.zip"
-            "dist/SHA256SUMS.txt"
-          )
-          if [ -f "dist/SyncGuard/SyncGuard.update" ]; then
-            ASSETS+=("dist/SyncGuard/SyncGuard.update")
-          fi
-          gh release create "${TAG}" "${ASSETS[@]}" "${NOTES_ARGS[@]}" --verify-tag --title "${TITLE}"
+          CANDIDATE: ${{ inputs.candidate }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+          UPDATE_SHA256: ${{ inputs.update_sha256 }}
+        run: python3 -I tools/promote_release.py

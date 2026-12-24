@@ -225,7 +225,7 @@ Requires .NET SDK 10 and an installed copy of the game. The mod compiles against
 dotnet build src/SyncGuard -c Release
 ```
 
-The built mod is in `dist/SyncGuard`. Without the author's signing key the build omits `SyncGuard.update` and removes any leftover copy from this folder. To install, copy the folder into the game's `UnityModManager` directory while the game is closed, or run the following command.
+The built mod is in `dist/SyncGuard`. Ordinary builds always omit `SyncGuard.update` and remove any leftover copy from this folder. To install, copy the folder into the game's `UnityModManager` directory while the game is closed, or run the following command.
 
 ```bash
 dotnet build src/SyncGuard -c Release -t:Deploy
@@ -252,7 +252,7 @@ This produces in `dist`:
 
 The installer works on the .NET Framework built into Windows 10/11 and is unsigned, so SmartScreen warns on first launch ("More info" → "Run anyway"). It was verified under Proton/wine and Linux scripts; real Windows GUI has not been tested.
 
-GitHub Actions build and publish releases from tags `v*`; see `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
+The maintainer runs `./release publish` after code review. GitHub Actions verifies the signed update and both installers before publication. See [Publishing and recovery](docs/publishing.md).
 
 ## Project layout
 
