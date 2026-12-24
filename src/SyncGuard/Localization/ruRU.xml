@@ -12,7 +12,7 @@
   <text key="Menu.RejoinWaitSeconds">Ожидание игрока хостом (сек.)</text>
   <text key="Menu.RememberRoles">Восстанавливать распределение персонажей</text>
   <text key="Menu.FastSaveTransfer">Передавать только изменения сохранения при поддержке всеми игроками</text>
-  <text key="Menu.ShareSaves">Передавать ручные и быстрые сохранения другим игрокам</text>
+  <text key="Menu.ShareSaves">Передавать ручные и быстрые сохранения с превью</text>
   <text key="Menu.Preflight">Сравнивать моды и DLC в лобби</text>
   <text key="Menu.DesyncReports">Сохранять отчёты о рассинхронизации</text>
   <text key="Menu.KeepReports">Количество отчётов</text>

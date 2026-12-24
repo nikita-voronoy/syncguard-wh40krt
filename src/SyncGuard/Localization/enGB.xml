@@ -12,7 +12,7 @@
   <text key="Menu.RejoinWaitSeconds">Host wait time (seconds)</text>
   <text key="Menu.RememberRoles">Restore character assignments</text>
   <text key="Menu.FastSaveTransfer">Transfer only changed save data when supported</text>
-  <text key="Menu.ShareSaves">Share manual and quick saves with other players</text>
+  <text key="Menu.ShareSaves">Share manual and quick saves with previews</text>
   <text key="Menu.Preflight">Compare mods and DLC in the lobby</text>
   <text key="Menu.DesyncReports">Write local desync reports</text>
   <text key="Menu.KeepReports">Reports to keep</text>

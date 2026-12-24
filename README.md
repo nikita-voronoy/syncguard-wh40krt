@@ -8,6 +8,8 @@
 
 **SyncGuard** helps prevent co-op desyncs in **Warhammer 40,000: Rogue Trader**. It keeps UI and visual effects from consuming shared random numbers, fixes problems during area transitions and collects diagnostic reports when players fall out of sync.
 
+In co-op, SyncGuard can [share manual and quick saves](#shared-saves) in the background, including previews when available.
+
 Space battles play as usual by default. The optional [space battle prompt](#space-battle-settings) lets you choose an automatic victory in single-player or co-op.
 
 **Current version:** `0.6.28` · **Game:** Warhammer 40,000: Rogue Trader `1.7.2.2549` · **Platforms:** Windows, Linux / Steam Deck (Proton)
@@ -182,10 +184,19 @@ If the game crashes or is closed mid-session, a marker `SyncGuard/session.marker
 - **Hot reload.** With `HotReload` enabled, SyncGuard can load a replacement DLL without restarting the game, including in the lobby before a session starts. During play it waits for the co-op session to end and any transfers to finish.
 - **Updates from other players.** On the **Updates** tab, enable `AcceptUpdates` before joining a room to receive newer signed versions in the lobby. This is off by default and requires hot reload. A player can offer their version only if `ShareUpdates` is enabled and they have the matching signed `SyncGuard.update` package.
 - **Automatic resync:** after a serious desync the host saves its current state and sends it to everyone (fast resync path with Brotli, usually 1–2 s); the game's desync dialog is suppressed when the host handles it. Everyone loads the host's save. Changes seen only on a client can be lost. Resync waits up to 90 s for a safe save moment (not during enemy turn, dialog or cutscene), otherwise shows the usual dialog. It stops automatically until leaving the room if a desync returns within 45 s after resync or after three resyncs in 10 minutes. Controlled by `AutoResync`.
-- **Shared saves:** every manual/quick save in co-op can be sent to other modded players in the background (`ShareSaves`).
 - **Fast save transfer:** sends only missing/changed save files as a delta, verified by checksums, packed with Brotli when all players support it. Cache lives in `SyncGuard/SaveCache` (up to 5–9 MB files); disable with `FastSaveTransfer`.
 - **Reconnection.** The relay can hold a disconnected client's place for up to three minutes. By default the host waits up to 15 seconds if no other client is active. A later return can require loading the host's state (`Rejoin`, `RejoinWaitSeconds`).
 - **Character roles memory:** the host remembers which player plays which character per campaign and player and restores roles after a reload that lost them (`RememberRoles`).
+
+### Shared saves
+
+Before creating or joining a room, both the sender and recipient need save sharing (`ShareSaves`) and fast transfer (`FastSaveTransfer`) enabled in **Unity Mod Manager → SyncGuard ⚙ → Co-op**. Both are on by default. Sharing is disabled in Ironman.
+
+Look for a manual save named `Player: save name` in the load menu. A new copy from the same player replaces the previous copy of that slot once the new file is written. Reopen the menu if it was already open during the transfer.
+
+To share a new copy with a preview, **update SyncGuard on the sender’s machine and save again**. SyncGuard copies the thumbnail (`header.png`) and full-size image (`highres.png`) from the root of the original save when available. It cannot repair a black screenshot or add images to copies already received. Session starts, network loads and resyncs still omit these images.
+
+Images add data, so a copy can take longer to arrive. The sender transfers up to 24 KiB every half second across all recipients when the network is free. If the message exceeds 32 MiB, SyncGuard retries without the full-size image, then without either image. Individual images over 8 MiB are skipped. If the save alone still exceeds the limit, the sender logs a warning and the previous copy stays in place. The `save.share/1` format is unchanged.
 
 ## Performance
 
