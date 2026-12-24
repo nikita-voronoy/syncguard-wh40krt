@@ -90,13 +90,36 @@ def git(*args: str) -> str:
     return result.stdout
 
 
+def snapshot_file(ref: str, path: str) -> str:
+    if not git("ls-tree", "--name-only", ref, "--", path):
+        return ""
+    return git("show", f"{ref}:{path}")
+
+
+def latest_release_tag() -> str | None:
+    """Old releases are on main. New ones are a single version commit off main."""
+    mainline = set(git("rev-list", "--first-parent", "HEAD").splitlines())
+    for tag in git("tag", "--list", "v*", "--sort=-version:refname").splitlines():
+        if not VERSION.fullmatch(tag[1:]):
+            continue
+        ref = f"refs/tags/{tag}^{{}}"
+        if git("cat-file", "-t", ref).strip() != "commit":
+            continue
+        commit, parents, subject = git("show", "-s", "--format=%H%n%P%n%s", ref, "--").split("\n", 2)
+        # An unrelated branch or a tag on a PR commit must not advance the release line.
+        if commit not in mainline and not (parents in mainline and subject.strip() == f"chore(release): {tag}"):
+            continue
+        if f"<ModVersion>{tag[1:]}</ModVersion>" in snapshot_file(commit, "Directory.Build.props"):
+            return tag
+    return None
+
+
 def commits_since_last_tag() -> tuple[str | None, list[dict]]:
-    try:
-        tag = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*").strip()
-    except RuntimeError:
-        tag = ""
-    revision = f"{tag}..HEAD" if tag else "HEAD"
-    raw = git("log", "--format=%s%x1f%b%x1e", revision)
+    tag = latest_release_tag()
+    # The two-dot range excludes the release's parent and all its ancestors even
+    # when the version commit itself was only ever pushed as a tag.
+    revision = f"refs/tags/{tag}..HEAD" if tag else "HEAD"
+    raw = git("log", "--format=%s%x1f%b%x1e", revision, "--")
     commits: list[dict] = []
     for record in raw.split("\x1e"):
         record = record.strip("\n")
@@ -106,7 +129,7 @@ def commits_since_last_tag() -> tuple[str | None, list[dict]]:
         parsed = parse_conventional(subject, body)
         if parsed is not None:
             commits.append(parsed)
-    return tag or None, commits
+    return tag, commits
 
 
 def release_notes(version: str, commits: list[dict]) -> str:
@@ -170,7 +193,20 @@ def release_notes(version: str, commits: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def apply_version(current: str, version: str, commits: list[dict], today: str) -> list[str]:
+def missing_release_sections(current: str, previous: str) -> list[str]:
+    """Carry generated sections forward while keeping main's edits to existing entries."""
+    heading = re.compile(r"^## (\d+\.\d+\.\d+)\b", re.MULTILINE)
+    known = set(heading.findall(current))
+    missing = []
+    for section in re.split(r"(?m)(?=^## )", previous):
+        match = heading.match(section)
+        if match and match[1] not in known:
+            missing.append(section.rstrip())
+            known.add(match[1])
+    return missing
+
+
+def apply_version(current: str, version: str, commits: list[dict], today: str, previous: str = "") -> list[str]:
     changed: list[str] = []
 
     def replace_file(path: pathlib.Path, text: str) -> None:
@@ -184,17 +220,6 @@ def apply_version(current: str, version: str, commits: list[dict], today: str) -
     info = json.loads(info_path.read_text(encoding="utf-8"))
     info["Version"] = version
     replace_file(info_path, json.dumps(info, ensure_ascii=False, indent=2) + "\n")
-
-    for name, prefix in (
-        ("README.md", "**Current version:**"),
-        ("README.uk.md", "**Поточна версія:**"),
-        ("README.ru.md", "**Текущая версия:**"),
-    ):
-        path = ROOT / name
-        text = path.read_text(encoding="utf-8")
-        new_text = text.replace(f"{prefix} `{current}`", f"{prefix} `{version}`", 1)
-        if new_text != text:
-            replace_file(path, new_text)
 
     changelog = ROOT / "CHANGELOG.md"
     old = changelog.read_text(encoding="utf-8")
@@ -211,7 +236,8 @@ def apply_version(current: str, version: str, commits: list[dict], today: str) -
             section_lines.append(f"- {scope}{entry['description']}")
         section_lines.append("")
     remainder = old[len(header):] if old.startswith(header) else old
-    replace_file(changelog, header + "\n".join(section_lines) + remainder)
+    sections = ["\n".join(section_lines).rstrip(), *missing_release_sections(old, previous), remainder]
+    replace_file(changelog, header + "\n\n".join(sections))
 
     notes = ROOT / "docs" / "releases" / f"{version}.md"
     notes.parent.mkdir(parents=True, exist_ok=True)
@@ -243,8 +269,9 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true", help="write version changes to the working tree")
     args = parser.parse_args()
 
-    current = read_source_version()
+    source = read_source_version()
     tag, commits = commits_since_last_tag()
+    current = tag[1:] if tag else source
     bump = decide(commits)
     if bump == "none":
         print(f"no release: no feat/fix/perf/breaking commit since {tag or 'the beginning'}")
@@ -258,7 +285,8 @@ def main() -> int:
         return 0
 
     today = datetime.date.today().isoformat()
-    changed = apply_version(current, version, commits, today)
+    previous = snapshot_file(f"refs/tags/{tag}", "CHANGELOG.md") if tag else ""
+    changed = apply_version(source, version, commits, today, previous)
     for path in changed:
         print(f"updated {path}")
     print(f"next version: {version} ({bump})")
