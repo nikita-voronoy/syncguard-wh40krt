@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Dependency-free test runner for everything that does not need the game: the mod's
+    game-independent logic and the installer's file operations. No NuGet packages, so it
+    builds offline. To run it, see "Tests" in README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>SyncGuard.Logic.Tests</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/SyncGuard.Logic/**/*.cs" LinkBase="Logic" />
+    <Compile Include="../../installer/SyncGuard.Setup/InstallerCore.cs" LinkBase="Installer" />
+  </ItemGroup>
+
+</Project>

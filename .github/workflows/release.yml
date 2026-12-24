@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Verify tag and packaged mod version
+        run: python3 tools/check-version.py --tag "${GITHUB_REF_NAME}"
+      - name: Run logic tests
+        run: dotnet run --project tests/SyncGuard.Logic.Tests
+      - name: Build Windows installer and zip
+        run: dotnet build installer/SyncGuard.Setup -c Release -p:BuildProjectReferences=false
+      - name: Verify release artifacts
+        run: |
+          VERSION="$(python3 tools/check-version.py --print)"
+          test -f "dist/SyncGuard-${VERSION}-Setup.exe"
+          test -f "dist/SyncGuard-${VERSION}.zip"
+          test -f "dist/SyncGuard/SyncGuard.update"
+          sha256sum dist/SyncGuard-*.exe dist/SyncGuard-*.zip dist/SyncGuard/SyncGuard.update > dist/SHA256SUMS.txt
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(python3 tools/check-version.py --print)"
+          NOTES_ARGS=(--generate-notes)
+          if [ -f "docs/releases/${VERSION}.md" ]; then
+            NOTES_ARGS=(--notes-file "docs/releases/${VERSION}.md")
+          fi
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/SyncGuard-${VERSION}-Setup.exe" \
+            "dist/SyncGuard-${VERSION}.zip" \
+            "dist/SyncGuard/SyncGuard.update" \
+            "dist/SHA256SUMS.txt" \
+            "${NOTES_ARGS[@]}" \
+            --title "SyncGuard ${VERSION}"

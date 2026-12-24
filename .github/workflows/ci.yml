@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Logic tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Run game-independent tests
+        run: dotnet run --project tests/SyncGuard.Logic.Tests
+      - name: Check version of source and packaged mod
+        run: python3 tools/check-version.py
+
+  package:
+    name: Release packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build Windows installer and zip from packaged mod
+        run: dotnet build installer/SyncGuard.Setup -c Release -p:BuildProjectReferences=false
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: SyncGuard-packages
+          path: |
+            dist/SyncGuard-*-Setup.exe
+            dist/SyncGuard-*.zip
+          if-no-files-found: error

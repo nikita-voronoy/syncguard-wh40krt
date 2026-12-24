@@ -1,0 +1,77 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Windows installer: one small executable with the mod embedded, plus a zip with the
+    same files and scripts for those who cannot or would rather not run an executable.
+
+    The executable runs on the .NET Framework that is part of Windows 10 and 11, so the
+    person who receives it needs nothing else. Unlike the mod it is compiled against
+    Microsoft's reference assemblies of the .NET Framework (the NuGet package
+    Microsoft.NETFramework.ReferenceAssemblies, which the SDK fetches by itself): that way
+    the compiler guarantees that everything the installer calls exists on real Windows.
+
+      dotnet build installer/SyncGuard.Setup -c Release
+        -> dist/SyncGuard-<version>-Setup.exe
+        -> dist/SyncGuard-<version>.zip
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net481</TargetFramework>
+    <AssemblyName>SyncGuard-Setup</AssemblyName>
+    <RootNamespace>SyncGuard.Setup</RootNamespace>
+    <Version>$(ModVersion)</Version>
+    <Product>SyncGuard</Product>
+    <AssemblyTitle>SyncGuard installer</AssemblyTitle>
+    <Prefer32Bit>false</Prefer32Bit>
+    <DebugType>none</DebugType>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+
+    <!-- Only what is listed below is referenced, so nothing outside it can be used by accident. -->
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+
+    <!--
+      No "built for 4.8.1" mark and no .exe.config: the executable is shipped alone and must
+      start on any .NET Framework 4.x, including the 4.8 of Windows 10.
+    -->
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+
+    <ModDist>$(MSBuildProjectDirectory)/../../dist/SyncGuard</ModDist>
+    <SetupDist>$(MSBuildProjectDirectory)/../../dist</SetupDist>
+    <PackageSource>$(MSBuildProjectDirectory)/../package</PackageSource>
+    <PackageStage>$(MSBuildProjectDirectory)/obj/package</PackageStage>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Build the mod first; its output is what gets embedded. -->
+    <ProjectReference Include="../../src/SyncGuard/SyncGuard.csproj" ReferenceOutputAssembly="false" />
+    <EmbeddedResource Include="$(ModDist)/SyncGuard.dll" LogicalName="payload/SyncGuard.dll" Link="payload/SyncGuard.dll" />
+    <EmbeddedResource Include="$(ModDist)/SyncGuard.pdb" LogicalName="payload/SyncGuard.pdb" Link="payload/SyncGuard.pdb" />
+    <EmbeddedResource Include="$(ModDist)/Info.json" LogicalName="payload/Info.json" Link="payload/Info.json" />
+
+    <!-- The signed update package is produced by the mod build when the local signing key exists;
+         release CI builds the installer from the packaged dist/SyncGuard without rebuilding the mod. -->
+    <EmbeddedResource Include="$(ModDist)/SyncGuard.update" LogicalName="payload/SyncGuard.update" Link="payload/SyncGuard.update"
+                      Condition="Exists('$(ModDist)/SyncGuard.update')" />
+  </ItemGroup>
+
+  <!-- dist/: the executable under its release name, and the zip (scripts and readme from installer/package + the mod folder). -->
+  <Target Name="Package" AfterTargets="Build">
+    <ItemGroup>
+      <PackageScript Include="$(PackageSource)/*" />
+      <PackageMod Include="$(ModDist)/*" />
+    </ItemGroup>
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(SetupDist)/SyncGuard-$(ModVersion)-Setup.exe" />
+    <RemoveDir Directories="$(PackageStage)" />
+    <Copy SourceFiles="@(PackageScript)" DestinationFolder="$(PackageStage)" />
+    <Copy SourceFiles="@(PackageMod)" DestinationFolder="$(PackageStage)/SyncGuard" />
+    <ZipDirectory SourceDirectory="$(PackageStage)" DestinationFile="$(SetupDist)/SyncGuard-$(ModVersion).zip" Overwrite="true" />
+  </Target>
+
+</Project>

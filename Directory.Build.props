@@ -1,0 +1,23 @@
+<Project>
+  <!--
+    Where the game lives. Resolution order:
+      1. -p:GameDir=... on the command line
+      2. RT_GAME_DIR environment variable
+      3. the default Steam locations below
+  -->
+  <PropertyGroup>
+    <GameDir Condition="'$(GameDir)' == '' and '$(RT_GAME_DIR)' != ''">$(RT_GAME_DIR)</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' and Exists('$(HOME)/.local/share/Steam/steamapps/common/Warhammer 40,000 Rogue Trader')">$(HOME)/.local/share/Steam/steamapps/common/Warhammer 40,000 Rogue Trader</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' and Exists('C:\Program Files (x86)\Steam\steamapps\common\Warhammer 40,000 Rogue Trader')">C:\Program Files (x86)\Steam\steamapps\common\Warhammer 40,000 Rogue Trader</GameDir>
+    <ManagedDir>$(GameDir)/WH40KRT_Data/Managed</ManagedDir>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <ModVersion>0.6.27</ModVersion>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>

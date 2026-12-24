@@ -1,0 +1,4 @@
+# Line ends that the files need to work, whatever the platform they are checked out on.
+*.bat text eol=crlf
+*.sh  text eol=lf
+installer/package/README.txt text eol=crlf

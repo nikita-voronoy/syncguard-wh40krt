@@ -1,0 +1,11 @@
+bin/
+obj/
+dist/*
+!dist/SyncGuard/
+!dist/SyncGuard/**
+*.user
+.vs/
+.idea/
+
+# The private key that update packages are signed with. Never commit or share it.
+keys/

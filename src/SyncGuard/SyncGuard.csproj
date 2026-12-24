@@ -1,0 +1,122 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net481</TargetFramework>
+    <AssemblyName>SyncGuard</AssemblyName>
+    <RootNamespace>SyncGuard</RootNamespace>
+    <Version>$(ModVersion)</Version>
+
+    <!--
+      Compile against the game's own base class library instead of a .NET Framework
+      targeting pack: it is exactly what the mod runs on, and nothing has to be downloaded.
+      The SDK would otherwise fetch Microsoft's reference assemblies from NuGet, unused here.
+    -->
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <NoStdLib>true</NoStdLib>
+    <NoConfig>true</NoConfig>
+    <FrameworkPathOverride>$(ManagedDir)</FrameworkPathOverride>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DebugType>portable</DebugType>
+
+    <!-- The mod manager ships inside the game as a zip; it is unpacked here once to compile against. -->
+    <UmmZip>$(GameDir)/WH40KRT_Data/StreamingAssets/OwlcatUnityModManager.zip</UmmZip>
+    <UmmCache>$(MSBuildProjectDirectory)/obj/umm</UmmCache>
+
+    <!-- The ready-to-install mod folder. -->
+    <DistDir>$(MSBuildProjectDirectory)/../../dist/SyncGuard</DistDir>
+  </PropertyGroup>
+
+  <Target Name="CheckGameDir" BeforeTargets="ExtractModManager;ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(ManagedDir)/Code.dll')"
+           Text="Game not found at '$(GameDir)'. Pass -p:GameDir=&lt;path&gt; or set RT_GAME_DIR." />
+  </Target>
+
+  <Target Name="ExtractModManager" BeforeTargets="ResolveAssemblyReferences"
+          Condition="!Exists('$(UmmCache)/UnityModManager/UnityModManager.dll')">
+    <Unzip SourceFiles="$(UmmZip)" DestinationFolder="$(UmmCache)" />
+  </Target>
+
+  <ItemGroup>
+    <!-- Game-independent logic, shared as source with the unit tests. -->
+    <Compile Include="../SyncGuard.Logic/**/*.cs" LinkBase="Logic" />
+
+    <!-- The installer's way of replacing the mod's files (all or nothing), used for updates received from another player. -->
+    <Compile Include="../../installer/SyncGuard.Setup/InstallerCore.cs" LinkBase="Installer" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Every assembly the game ships, none copied to the output: the game already has them.
+      This includes Harmony (0Harmony.dll); the mod must use the game's copy, not its own.
+    -->
+    <Reference Include="$(ManagedDir)/*.dll" Private="false" />
+    <Reference Include="UnityModManager" Private="false">
+      <HintPath>$(UmmCache)/UnityModManager/UnityModManager.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <!-- dist/SyncGuard = SyncGuard.dll + Info.json: copy this folder into the game's UnityModManager folder. -->
+  <Target Name="AssembleDist" AfterTargets="Build">
+    <PropertyGroup>
+      <InfoJson>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/Info.template.json').Replace('@VERSION@', '$(ModVersion)'))</InfoJson>
+    </PropertyGroup>
+    <MakeDir Directories="$(DistDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(DistDir)" />
+    <Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFolder="$(DistDir)" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
+    <WriteLinesToFile File="$(DistDir)/Info.json" Lines="$(InfoJson)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <!--
+    dist/SyncGuard/SyncGuard.update: the same three files as one signed package, which a copy of the mod
+    can hand to another player's copy. Needs the private signing key (keys/update-signing.pem, made once
+    by tools/SyncGuard.Pack keygen and never shipped). Without the key the build still works; its result
+    just cannot be passed from player to player.
+  -->
+  <PropertyGroup>
+    <UpdateSigningKey Condition="'$(UpdateSigningKey)' == ''">$(MSBuildProjectDirectory)/../../keys/update-signing.pem</UpdateSigningKey>
+    <PackToolProject>$(MSBuildProjectDirectory)/../../tools/SyncGuard.Pack/SyncGuard.Pack.csproj</PackToolProject>
+    <PackToolDll>$(MSBuildProjectDirectory)/../../tools/SyncGuard.Pack/bin/Release/SyncGuard.Pack.dll</PackToolDll>
+  </PropertyGroup>
+
+  <Target Name="PackUpdate" AfterTargets="AssembleDist">
+    <!-- A package left over from another build must never sit next to this build's DLL. -->
+    <Delete Files="$(DistDir)/SyncGuard.update" />
+    <Message Condition="!Exists('$(UpdateSigningKey)')" Importance="high"
+             Text="No signing key at $(UpdateSigningKey): no update package was made, so this build cannot be passed from player to player." />
+    <MSBuild Condition="Exists('$(UpdateSigningKey)')" Projects="$(PackToolProject)" Targets="Restore" Properties="Configuration=Release;RestoringPackTool=true" />
+    <MSBuild Condition="Exists('$(UpdateSigningKey)')" Projects="$(PackToolProject)" Targets="Build" Properties="Configuration=Release" />
+    <Exec Condition="Exists('$(UpdateSigningKey)')"
+          Command="dotnet &quot;$(PackToolDll)&quot; pack &quot;$(UpdateSigningKey)&quot; $(ModVersion) &quot;$(DistDir)/SyncGuard.update&quot; &quot;$(DistDir)/SyncGuard.dll&quot; &quot;$(DistDir)/SyncGuard.pdb&quot; &quot;$(DistDir)/Info.json&quot;" />
+  </Target>
+
+  <!--
+    Optional, never part of a normal build:  dotnet build src/SyncGuard -c Release -t:Deploy
+    Copies dist/SyncGuard into the game's mod folder. Close the game first: mods load at start-up.
+    On Linux the target refuses to overwrite a mod while WH40KRT.exe is running unless
+    -p:DeployForce=true is passed explicitly.
+  -->
+  <PropertyGroup>
+    <UmmModsDir Condition="'$(UmmModsDir)' == '' and '$(OS)' == 'Windows_NT'">$(USERPROFILE)\AppData\LocalLow\Owlcat Games\Warhammer 40000 Rogue Trader\UnityModManager</UmmModsDir>
+    <UmmModsDir Condition="'$(UmmModsDir)' == ''">$(HOME)/.local/share/Steam/steamapps/compatdata/2186680/pfx/drive_c/users/steamuser/AppData/LocalLow/Owlcat Games/Warhammer 40000 Rogue Trader/UnityModManager</UmmModsDir>
+    <DeployForce Condition="'$(DeployForce)' == ''">false</DeployForce>
+  </PropertyGroup>
+
+  <Target Name="CheckGameNotRunning" BeforeTargets="Deploy" Condition="'$(OS)' != 'Windows_NT' and '$(DeployForce)' != 'true'">
+    <Exec Command="if pgrep -f '[W]H40KRT.exe' &gt;/dev/null 2&gt;&amp;1; then echo 'Game is running (WH40KRT.exe). Close it first or pass -p:DeployForce=true.' &gt;&amp;2; exit 1; fi" />
+  </Target>
+
+  <Target Name="Deploy" DependsOnTargets="Build">
+    <Error Condition="!Exists('$(UmmModsDir)')"
+           Text="Mod folder not found at '$(UmmModsDir)'. Pass -p:UmmModsDir=&lt;path to the game's UnityModManager folder&gt;." />
+    <ItemGroup>
+      <DistSupportFiles Include="$(DistDir)/**/*" Exclude="$(DistDir)/SyncGuard.dll" />
+    </ItemGroup>
+    <!-- Copy Info.json, pdb and SyncGuard.update before SyncGuard.dll so HotReload never sees a half-written update. -->
+    <Copy SourceFiles="@(DistSupportFiles)" DestinationFolder="$(UmmModsDir)/SyncGuard" />
+    <Copy SourceFiles="$(DistDir)/SyncGuard.dll" DestinationFolder="$(UmmModsDir)/SyncGuard" />
+    <Message Importance="high" Text="Installed to $(UmmModsDir)/SyncGuard" />
+  </Target>
+
+</Project>

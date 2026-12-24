@@ -1,0 +1,12 @@
+{
+  "Id": "SyncGuard",
+  "DisplayName": "SyncGuard",
+  "Author": "Nick Voronoy",
+  "Version": "0.6.27",
+  "ManagerVersion": "0.25.0",
+  "Requirements": [],
+  "AssemblyName": "SyncGuard.dll",
+  "EntryMethod": "SyncGuard.Main.Load",
+  "HomePage": "https://github.com/nikita-voronoy/syncguard-wh40krt",
+  "Repository": "https://github.com/nikita-voronoy/syncguard-wh40krt"
+}

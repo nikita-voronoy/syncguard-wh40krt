@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Build-time tool, never shipped: makes the key that update packages are signed with, and
+    signs a build into dist/SyncGuard/SyncGuard.update. No NuGet packages, so it builds offline.
+    Its commands (after "dotnet run" and the project, or after the built SyncGuard.Pack.dll):
+
+      keygen  [private key file] [C# file for the public key]
+      pack    [private key file] [version] [output] [SyncGuard.dll] [SyncGuard.pdb] [Info.json]
+      check   [package] [C# file with the public key]
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>SyncGuard.Pack</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/SyncGuard.Logic/UpdatePackage.cs" Link="Logic/UpdatePackage.cs" />
+  </ItemGroup>
+
+</Project>
