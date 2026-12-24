@@ -46,7 +46,7 @@ def package(folder, source, version, update):
             z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
     run(folder, sys.executable, "-I", "tools/check-package.py", "--signed", "--revision", source)
     setup = dist / f"SyncGuard-{version}-Setup.exe"
-    files = {UPDATE: update, archive.name: archive.read_bytes(), setup.name: setup.read_bytes()}
+    files = {UPDATE: update, setup.name: setup.read_bytes(), archive.name: archive.read_bytes()}
     files["SHA256SUMS.txt"] = checksums(files)
     return files
 

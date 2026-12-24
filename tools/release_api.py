@@ -42,12 +42,13 @@ class GitHub:
         try:
             response = self._client.open(req, timeout=60)
         except urllib.error.HTTPError as error:
-            if optional and error.code == 404:
-                return None
-            if not download or error.code != 302:
-                raise ValueError(f"GitHub {method} {path} returned HTTP {error.code}") from None
+            with error:
+                if optional and error.code == 404:
+                    return None
+                if not download or error.code != 302:
+                    raise ValueError(f"GitHub {method} {path} returned HTTP {error.code}") from None
+                location = error.headers.get("Location", "")
             # The asset CDN must never receive the repository token.
-            location = error.headers["Location"]
             dest = urllib.parse.urlsplit(location)
             require(dest.scheme == "https" and (dest.hostname or "").endswith(".githubusercontent.com"),
                     "Unexpected asset redirect")
@@ -61,7 +62,7 @@ class GitHub:
     def check_reservation_rules(self, version):
         number(version)
         rules = self.request("rules/branches/rc%2F" + version)
-        require({"creation", "update", "deletion"} <= {rule["type"] for rule in rules},
+        require({"creation", "update", "deletion", "non_fast_forward"} <= {rule["type"] for rule in rules},
                 "Missing rc/* protections. See docs/publishing.md before signing.")
 
     def latest(self):

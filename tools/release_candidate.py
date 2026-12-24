@@ -82,6 +82,10 @@ def pending(previous):
     return {v: sha for v, sha in active.items() if number(v) > number(previous) and v not in abandoned}
 
 
+class NoChanges(ValueError):
+    """The selected history needs no new release."""
+
+
 def plan(source, previous):
     number(previous)
     require(SHA.fullmatch(source), "Bad source SHA")
@@ -93,7 +97,8 @@ def plan(source, previous):
             "Previous release does not belong to this source history")
     _, commits = versions.commits_since(tag, source)
     bump = versions.decide(commits)
-    require(bump != "none", f"No changes requiring a release since {tag}.")
+    if bump == "none":
+        raise NoChanges(f"No changes requiring a release since {tag}.")
     version = versions.next_version(previous, bump)
     _, abandoned = reservations()
     # An abandoned signed version is spent forever, even if the abandoned change was a feature.

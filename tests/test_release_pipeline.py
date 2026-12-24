@@ -1,5 +1,6 @@
 """Exercise the release protocol with disposable refs and in-memory GitHub responses."""
 from contextlib import ExitStack
+from functools import partial
 import io
 import os
 from pathlib import Path
@@ -75,7 +76,8 @@ class CandidateTest(unittest.TestCase):
     def test_two_fixes_before_tag_and_immutable_reservation(self):
         newer = self.change("second")
         self.assertEqual(rc.plan(newer, "0.8.0")[0], "0.8.1")
-        with self.assertRaises(subprocess.CalledProcessError):
+        with (patch.object(subprocess, "check_output", partial(subprocess.check_output, stderr=subprocess.PIPE)),
+              self.assertRaises(subprocess.CalledProcessError)):
             rc.push_once("0.8.1", newer)
         cli.refresh()
         self.assertEqual(rc.pending("0.8.0"), {"0.8.1": self.sha})
@@ -84,6 +86,14 @@ class CandidateTest(unittest.TestCase):
         v, commits = rc.plan(newer, "0.8.1")
         self.assertEqual(v, "0.8.2")
         self.assertEqual([c["description"] for c in commits], ["second"])
+
+    def test_clean_rerun_after_publish_does_not_issue_another_update(self):
+        rc.git("tag", "v0.8.1", self.sha)
+        gh = Mock()
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            cli.publish(gh, self.tmp / "done", self.source, "0.8.1", self.tmp)
+        self.assertIn("No changes", out.getvalue())
+        self.assertEqual(gh.mock_calls, [])
 
     def test_retired_number_is_never_reused(self):
         rc.push_once("0.8.1", self.sha, abandon=True)
@@ -148,10 +158,12 @@ class DraftTest(unittest.TestCase):
                      "draft": True, "assets": [self.asset]}
 
     def test_unprotected_candidate_is_not_eligible(self):
-        self.gh.request.return_value = [{"type": "deletion"}, {"type": "creation"}]
-        with self.assertRaisesRegex(ValueError, "protections"):
-            self.gh.check_reservation_rules("0.8.1")
-        self.gh.request.return_value.append({"type": "update"})
+        rules = ["creation", "deletion", "non_fast_forward", "update"]
+        for missing in rules:
+            self.gh.request.return_value = [{"type": name} for name in rules if name != missing]
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "protections"):
+                self.gh.check_reservation_rules("0.8.1")
+        self.gh.request.return_value = [{"type": name} for name in rules]
         self.gh.check_reservation_rules("0.8.1")
 
     def test_dispatch_only_receives_identifiers_and_digest(self):
@@ -216,6 +228,61 @@ class DraftTest(unittest.TestCase):
                 else:
                     self.assertEqual(gh.read(self.asset), b"ok")
                     self.assertFalse(opened.call_args.args[0].has_header("Authorization"))
+                self.assertTrue(error.closed)
+
+    def test_partial_upload_resumes_and_publishes_exactly_once(self):
+        installer = "SyncGuard-0.8.1-Setup.exe"
+        archive = "SyncGuard-0.8.1.zip"
+        files = {rc.UPDATE: self.update, installer: b"exe", archive: b"zip"}
+        files["SHA256SUMS.txt"] = ci.checksums(files)
+        stored = {rc.UPDATE: self.update}
+        attempted = []
+
+        def upload(path, method, *, upload):
+            self.assertEqual(method, "POST")
+            name = path.split("?name=")[1]
+            self.assertNotIn(name, stored)
+            attempted.append(name)
+            if name == archive and attempted.count(name) == 1:
+                raise OSError("connection lost")
+            stored[name] = upload
+            asset = dict(self.asset, name=name, id=31 + len(attempted), size=len(upload))
+            self.item["assets"].append(asset)
+            return asset
+
+        def tag(version):
+            if version == "0.8.0":
+                return "b" * 40
+            return None if self.item["draft"] else self.c
+
+        self.gh.get = Mock(return_value=self.item)
+        self.gh.tag = tag
+        self.gh.latest = Mock(return_value="0.8.0")
+        self.gh.check_reservation_rules = Mock()
+        self.gh.candidate = Mock(return_value=self.c)
+        self.gh.read = lambda asset: stored[asset["name"]]
+        self.gh.request.side_effect = upload
+        self.gh.publish = Mock(side_effect=lambda *args: self.item.update(draft=False))
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            folder = Path(tmp)
+            for name in ("src/SyncGuard/Core/UpdateKey.cs", "docs/releases/0.8.1.md"):
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_bytes(b"fixture")
+            stack.enter_context(patch.object(ci, "ROOT", folder))
+            stack.enter_context(patch.object(ci, "git", side_effect=["b" * 40, b"fixture"] * 2))
+            stack.enter_context(patch.object(rc, "restore", return_value="f" * 40))
+            stack.enter_context(patch.object(ci, "package", return_value=files))
+            stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
+            run = partial(ci.promote, self.gh, folder, self.c, 12, rc.sha256(self.update), self.c)
+            with self.assertRaisesRegex(OSError, "connection lost"):
+                run()
+            self.gh.publish.assert_not_called()
+            self.assertEqual(set(stored), {rc.UPDATE, installer})
+            run()
+            run()
+        self.assertEqual(attempted, [installer, archive, archive, "SHA256SUMS.txt"])
+        self.assertEqual(stored, files)
+        self.gh.publish.assert_called_once_with(12, self.c, "0.8.1", "fixture")
 
     def test_successful_publish_with_lost_response_is_not_repeated(self):
         self.item["draft"] = False
@@ -225,7 +292,8 @@ class DraftTest(unittest.TestCase):
         self.gh.get = Mock(return_value=self.item)
         self.gh.tag = Mock(return_value=self.c)
         self.gh.read = lambda asset: files[asset["name"]]
-        ci.promote(self.gh, None, self.c, 12, rc.sha256(self.update), self.c)
+        with patch("sys.stdout", new_callable=io.StringIO):
+            ci.promote(self.gh, None, self.c, 12, rc.sha256(self.update), self.c)
         self.gh.request.assert_not_called()
         files["SyncGuard-0.8.1.zip"] = b"bad"
         with self.assertRaisesRegex(ValueError, "checksums"):

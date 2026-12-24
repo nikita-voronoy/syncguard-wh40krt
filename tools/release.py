@@ -107,7 +107,14 @@ def prepare(api, folder, source, previous, cache):
 
 
 def publish(api, folder, source, previous, cache):
-    version, candidate, base, approved, reserved = prepare(api, folder, source, previous, cache)
+    try:
+        version, candidate, base, approved, reserved = prepare(api, folder, source, previous, cache)
+    except rc.NoChanges as idle:
+        # A pending reservation with a different history is a conflict, not a completed run.
+        if rc.pending(previous):
+            raise
+        print(idle)
+        return
     print("Reserved", version, candidate)
     update = builder.approved_update(reserved, version, base, approved, cache / candidate / UPDATE)
     notes = (reserved / f"docs/releases/{version}.md").read_text(encoding="utf-8")
