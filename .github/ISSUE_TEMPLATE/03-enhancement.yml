@@ -1,0 +1,18 @@
+name: Feature request
+description: Suggest an improvement to SyncGuard.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe a situation where the current behavior gets in your way.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would help?
+      description: Describe the result you want. For co-op changes, explain what the host and other players should see.
+    validations:
+      required: true
