@@ -1,5 +1,17 @@
 # Contributing to SyncGuard
 
+## Reporting problems
+
+[Choose an issue form](https://github.com/nikita-voronoy/syncguard-wh40krt/issues/new/choose) for a co-op incident, a general bug or a feature request. Include the steps, affected versions and platform. Remove personal data before sharing log excerpts. Use [private reporting](SECURITY.md) for vulnerabilities.
+
+## Pull requests
+
+Branch from the current `main` in this repository or your fork. Use a short descriptive name such as `fix/save-preview`. Open a PR against `main` with a Conventional Commit title, describe the change and list the checks you ran. Link an issue when one exists. For co-op changes, distinguish tests with two players from offline checks.
+
+Keep the branch up to date, resolve review threads and wait for **Logic tests** and **Release packages**. The maintainer can merge without a second approver. For a squash merge, use the PR title as the commit subject. A regular merge preserves each commit for version calculation. GitHub removes merged source branches in this repository automatically.
+
+Never commit saves, full logs, signing keys or game assemblies. If the mod changes, rebuild the tracked DLL and PDB locally with the installed game and put the generated files in a separate build commit for review. CI builds the installer and ZIP from this tracked payload. It cannot compile the game-dependent DLL.
+
 ## Commit messages
 
 This repository uses **Conventional Commits** and derives release versions automatically in CI.
@@ -27,11 +39,11 @@ docs: update Ukrainian README
 ci(release): publish packages from conventional commits
 ```
 
-When a bump is needed, `.github/workflows/release.yml` updates `Directory.Build.props`,
-`dist/SyncGuard/Info.json`, the three README headers, `CHANGELOG.md` and
-`docs/releases/<version>.md`, commits `chore(release): v<version>`, tags it and publishes a
-GitHub release. The signed `SyncGuard.update` package requires the private signing key and is
-built by the maintainer locally; release CI omits it when it is not present.
+When a bump is needed, the release workflow writes the version, mod manifest, changelog and release notes into a release commit based on the merged revision. It pushes only its `vX.Y.Z` tag. The protected `main` branch receives changes through PRs. The tag points to the exact sources and manifest used for packaging.
+
+Use the [latest release](https://github.com/nikita-voronoy/syncguard-wh40krt/releases/latest) for the current version. The version in `main` is a development baseline. To reproduce a published package or sign its matching `SyncGuard.update`, check out the release tag. Never move an existing release tag. To retry a failed publication, rerun the failed job against the same tag.
+
+Fetch the history and tags before running `python3 tools/release_version.py --dry-run` to preview the next release. Automatic builds omit the optional peer update when the maintainer's signature is unavailable.
 
 ## Translations
 
