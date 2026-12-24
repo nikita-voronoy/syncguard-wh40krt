@@ -44,6 +44,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../../LICENSE" LogicalName="SyncGuard.LICENSE" Link="LICENSE" WithCulture="false" />
     <EmbeddedResource Include="Localization/*.xml" LogicalName="SyncGuard.Localization.%(Filename).xml" WithCulture="false" />
     <Compile Include="../../src/SyncGuard.Logic/Translations.cs" Link="Logic/Translations.cs" />
   </ItemGroup>
@@ -70,8 +71,15 @@
   <!-- dist/: the executable under its release name, and the zip (scripts and readme from installer/package + the mod folder). -->
   <Target Name="Package" AfterTargets="Build">
     <ItemGroup>
-      <PackageScript Include="$(PackageSource)/*" />
-      <PackageMod Include="$(ModDist)/*" />
+      <PackageScript Include="../../LICENSE" />
+      <PackageScript Include="$(PackageSource)/README.txt" />
+      <PackageScript Include="$(PackageSource)/install.sh" />
+      <PackageScript Include="$(PackageSource)/install.bat" />
+      <PackageScript Include="$(PackageSource)/uninstall.bat" />
+      <PackageMod Include="$(ModDist)/Info.json" />
+      <PackageMod Include="$(ModDist)/SyncGuard.dll" />
+      <PackageMod Include="$(ModDist)/SyncGuard.pdb" />
+      <PackageMod Include="$(ModDist)/SyncGuard.update" Condition="Exists('$(ModDist)/SyncGuard.update')" />
     </ItemGroup>
     <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(SetupDist)/SyncGuard-$(ModVersion)-Setup.exe" />
     <RemoveDir Directories="$(PackageStage)" />

@@ -39,6 +39,7 @@
   </Target>
 
   <ItemGroup>
+    <EmbeddedResource Include="../../LICENSE" LogicalName="SyncGuard.LICENSE" Link="LICENSE" WithCulture="false" />
     <EmbeddedResource Include="Localization/*.xml" LogicalName="SyncGuard.Localization.%(Filename).xml" WithCulture="false" />
   </ItemGroup>
 
