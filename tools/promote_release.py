@@ -139,15 +139,19 @@ def inspect_release(api, folder, candidate, main, summary):
     return {"candidate": candidate, "version": version, "digest": digest}
 
 
+def assemble(body, digest, encoded):
+    require(sha256(body) == digest, "The approved update changed")
+    signature = base64.b64decode(encoded, validate=True)
+    require(len(signature) == 384, "Expected the SyncGuard RSA-3072 signature")
+    return b"SGUP1" + struct.pack("<I", len(signature)) + signature + body
+
+
 def stage(api, folder, candidate, main, digest, encoded):
     release = load_candidate(api, folder, candidate, main)
     if release is None:
         return None
     version, source, body = release
-    require(sha256(body) == digest, "The approved update changed")
-    signature = base64.b64decode(encoded, validate=True)
-    require(len(signature) == 384, "Expected the SyncGuard RSA-3072 signature")
-    update = b"SGUP1" + struct.pack("<I", len(signature)) + signature + body
+    update = assemble(body, digest, encoded)
     (folder / DIST / UPDATE).write_bytes(update)
     # Reject a wrong key, corrupt signature or stale DLL before writing anything to GitHub.
     run(ROOT, "dotnet", "run", "--project", "tools/SyncGuard.Pack", "-c", "Release", "--",
@@ -204,11 +208,15 @@ def promote(api, folder, candidate, release_id, digest, main):
     print(f"Published https://github.com/{REPO}/releases/tag/v{version}")
 
 
-def validate_run(env, event, head):
+def require_owner(env, head):
     owner = REPO.split("/")[0]
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_REF"] == "refs/heads/main"
             and env["GITHUB_SHA"] == head and env["GITHUB_ACTOR"] == env["GITHUB_TRIGGERING_ACTOR"] == owner,
             "Expected the owner's release run on main")
+
+
+def validate_run(env, event, head):
+    require_owner(env, head)
     if env["GITHUB_EVENT_NAME"] == "workflow_run":
         run = event["workflow_run"]
         require(is_owner_ci(run) and re.fullmatch(r"rc/[0-9]+\.[0-9]+\.[0-9]+", run["head_branch"]),
