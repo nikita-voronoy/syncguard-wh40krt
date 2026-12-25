@@ -42,12 +42,17 @@ namespace SyncGuard.Pack
                     return Release(args[1], args[2], null);
                 }
 
+                if (args.Length == 5 && args[0] == "verify")
+                {
+                    return Inspection.Verify(Path.GetFullPath(args[1]), args[2], args[3], args[4]);
+                }
+
                 if (args.Length == 3 && args[0] == "check")
                 {
                     return CheckPackage(args[1], args[2]);
                 }
 
-                Console.Error.WriteLine("usage: keygen <private key> <public key .cs> | pack <private key> <version> <output> <dll> <pdb> <Info.json> | check <package> <public key .cs> | sign <mod folder> <signature> <private key> | assemble <mod folder> <signature>");
+                Console.Error.WriteLine("usage: verify <root> <version> <revision|-> <payload|signed|installer|signed-installer> | keygen <private key> <public key .cs> | pack <private key> <version> <output> <dll> <pdb> <Info.json> | check <package> <public key .cs> | sign <mod folder> <signature> <private key> | assemble <mod folder> <signature>");
                 return 2;
             }
             catch (Exception e)

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Derive the next semantic version from Conventional Commits and apply it to release files.
 
-The script is intentionally dependency-free. It is used by the release workflow on pushes to
-main and can be run locally with --dry-run to see what the next release would be.
+The local publisher and CI share these rules. --dry-run previews the next version from tags.
 """
 from __future__ import annotations
 
@@ -115,10 +114,13 @@ def latest_release_tag() -> str | None:
 
 
 def commits_since_last_tag() -> tuple[str | None, list[dict]]:
-    tag = latest_release_tag()
+    return commits_since(latest_release_tag())
+
+
+def commits_since(tag: str | None, end: str = "HEAD") -> tuple[str | None, list[dict]]:
     # The two-dot range excludes the release's parent and all its ancestors even
     # when the version commit itself was only ever pushed as a tag.
-    revision = f"refs/tags/{tag}..HEAD" if tag else "HEAD"
+    revision = f"refs/tags/{tag}..{end}" if tag else end
     raw = git("log", "--format=%s%x1f%b%x1e", revision, "--")
     commits: list[dict] = []
     for record in raw.split("\x1e"):
@@ -206,22 +208,23 @@ def missing_release_sections(current: str, previous: str) -> list[str]:
     return missing
 
 
-def apply_version(current: str, version: str, commits: list[dict], today: str, previous: str = "") -> list[str]:
+def apply_version(current: str, version: str, commits: list[dict], today: str, previous: str = "",
+                  root: pathlib.Path = ROOT) -> list[str]:
     changed: list[str] = []
 
     def replace_file(path: pathlib.Path, text: str) -> None:
         path.write_text(text, encoding="utf-8")
-        changed.append(str(path.relative_to(ROOT)))
+        changed.append(str(path.relative_to(root)))
 
-    props = ROOT / "Directory.Build.props"
+    props = root / "Directory.Build.props"
     replace_file(props, props.read_text(encoding="utf-8").replace(f"<ModVersion>{current}</ModVersion>", f"<ModVersion>{version}</ModVersion>", 1))
 
-    info_path = ROOT / "dist" / "SyncGuard" / "Info.json"
+    info_path = root / "dist" / "SyncGuard" / "Info.json"
     info = json.loads(info_path.read_text(encoding="utf-8"))
     info["Version"] = version
     replace_file(info_path, json.dumps(info, ensure_ascii=False, indent=2) + "\n")
 
-    changelog = ROOT / "CHANGELOG.md"
+    changelog = root / "CHANGELOG.md"
     old = changelog.read_text(encoding="utf-8")
     header = "# SyncGuard changelog\n\n"
     section_lines = [f"## {version} - {today}", ""]
@@ -239,17 +242,17 @@ def apply_version(current: str, version: str, commits: list[dict], today: str, p
     sections = ["\n".join(section_lines).rstrip(), *missing_release_sections(old, previous), remainder]
     replace_file(changelog, header + "\n\n".join(sections))
 
-    notes = ROOT / "docs" / "releases" / f"{version}.md"
+    notes = root / "docs" / "releases" / f"{version}.md"
     notes.parent.mkdir(parents=True, exist_ok=True)
     notes.write_text(release_notes(version, commits), encoding="utf-8")
-    changed.append(str(notes.relative_to(ROOT)))
+    changed.append(str(notes.relative_to(root)))
 
     # The signed update package is version-specific; CI has no signing key to rebuild it.
     # Removing the stale package prevents a previous release from being embedded into the new installer.
-    stale_update = ROOT / "dist" / "SyncGuard" / "SyncGuard.update"
+    stale_update = root / "dist" / "SyncGuard" / "SyncGuard.update"
     if stale_update.exists():
         stale_update.unlink()
-        changed.append(str(stale_update.relative_to(ROOT)))
+        changed.append(str(stale_update.relative_to(root)))
 
     return changed
 

@@ -62,13 +62,17 @@
     <EmbeddedResource Include="$(ModDist)/SyncGuard.pdb" LogicalName="payload/SyncGuard.pdb" Link="payload/SyncGuard.pdb" />
     <EmbeddedResource Include="$(ModDist)/Info.json" LogicalName="payload/Info.json" Link="payload/Info.json" />
 
-    <!-- The signed update package is produced by the mod build when the local signing key exists;
-         release CI builds the installer from the packaged dist/SyncGuard without rebuilding the mod. -->
+    <!-- Only the release job embeds a previously verified signed update. -->
     <EmbeddedResource Include="$(ModDist)/SyncGuard.update" LogicalName="payload/SyncGuard.update" Link="payload/SyncGuard.update"
-                      Condition="Exists('$(ModDist)/SyncGuard.update')" />
+                      Condition="'$(IncludeSignedUpdate)' == 'true'" />
   </ItemGroup>
 
   <!-- dist/: the executable under its release name, and the zip (scripts and readme from installer/package + the mod folder). -->
+  <Target Name="CheckSignedPayload" BeforeTargets="PrepareForBuild" Condition="'$(IncludeSignedUpdate)' == 'true'">
+    <Error Condition="'$(BuildProjectReferences)' != 'false' Or !Exists('$(ModDist)/SyncGuard.update')"
+           Text="Signed packaging requires a prepared update and BuildProjectReferences=false." />
+  </Target>
+
   <Target Name="Package" AfterTargets="Build">
     <ItemGroup>
       <PackageScript Include="../../LICENSE" />
@@ -79,7 +83,7 @@
       <PackageMod Include="$(ModDist)/Info.json" />
       <PackageMod Include="$(ModDist)/SyncGuard.dll" />
       <PackageMod Include="$(ModDist)/SyncGuard.pdb" />
-      <PackageMod Include="$(ModDist)/SyncGuard.update" Condition="Exists('$(ModDist)/SyncGuard.update')" />
+      <PackageMod Include="$(ModDist)/SyncGuard.update" Condition="'$(IncludeSignedUpdate)' == 'true'" />
     </ItemGroup>
     <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(SetupDist)/SyncGuard-$(ModVersion)-Setup.exe" />
     <RemoveDir Directories="$(PackageStage)" />

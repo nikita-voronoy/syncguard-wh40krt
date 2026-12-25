@@ -1,131 +1,141 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
-    tags:
-      - "v*"
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: ['rc/[0-9]*']
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Full SHA of the reserved release commit to retry
+        type: string
+        required: true
 
-# Serialize version assignment. A release tag points at its own metadata commit.
+permissions: {}
+
 concurrency:
-  group: release-${{ github.ref }}
+  group: syncguard-stable
   cancel-in-progress: false
 
-permissions:
-  contents: read
-
 jobs:
-  version:
-    name: Calculate version
-    if: github.ref == 'refs/heads/main'
+  verify:
+    name: Review candidate
+    if: >-
+      github.repository == 'nikita-voronoy/syncguard-wh40krt' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.actor.login == github.repository_owner))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write
+      actions: read
+      contents: read
     outputs:
-      changed: ${{ steps.bump.outputs.changed }}
-      tag: ${{ steps.bump.outputs.tag }}
+      candidate: ${{ steps.check.outputs.candidate }}
+      version: ${{ steps.check.outputs.version }}
+      digest: ${{ steps.check.outputs.digest }}
     steps:
+      # workflow_run uses main. Never check out the triggering branch or trust its artifacts.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
-          persist-credentials: true
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "10.0.x"
-      - name: Run logic tests
-        run: dotnet run --project tests/SyncGuard.Logic.Tests
-      - name: Run release version tests
-        run: python3 -m unittest discover -s tests -p 'test_*.py'
-      - name: Bump version from Conventional Commits
-        id: bump
-        run: python3 tools/release_version.py --apply
-      - name: Commit and tag the new version
-        if: steps.bump.outputs.changed == 'true'
-        env:
-          VERSION: ${{ steps.bump.outputs.version }}
-          TAG: ${{ steps.bump.outputs.tag }}
-        run: |
-          python3 tools/check-version.py --tag "$TAG"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Directory.Build.props dist/SyncGuard/Info.json CHANGELOG.md "docs/releases/${VERSION}.md"
-          if git ls-files --error-unmatch dist/SyncGuard/SyncGuard.update >/dev/null 2>&1; then
-            git add -u -- dist/SyncGuard/SyncGuard.update
-          fi
-          git commit -m "chore(release): ${TAG}"
-          git tag -a "${TAG}" -m "SyncGuard ${VERSION}"
-          git push origin "refs/tags/${TAG}"
-
-  release:
-    name: Publish GitHub release
-    needs: [version]
-    if: |
-      !cancelled() && (
-        github.ref_type == 'tag' ||
-        (needs.version.result == 'success' && needs.version.outputs.changed == 'true')
-      )
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.ref_type == 'tag' && github.ref || format('refs/tags/{0}', needs.version.outputs.tag) }}
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
-      - name: Resolve release version
-        id: meta
-        env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || needs.version.outputs.tag }}
-        run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          python3 tools/check-version.py --tag "${TAG}"
-          VERSION="$(python3 tools/check-version.py --print)"
-          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
-          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
-      - name: Run logic tests
-        run: dotnet run --project tests/SyncGuard.Logic.Tests
-      - name: Assemble the signed update for this tag
-        env:
-          VERSION: ${{ steps.meta.outputs.version }}
-        run: |
-          if [ -f "signatures/$VERSION.sig" ]; then
-            dotnet run --project tools/SyncGuard.Pack -- assemble dist/SyncGuard "signatures/$VERSION.sig"
-          else
-            echo "::warning::No signature for $VERSION. This release will require manual installation."
-          fi
-      - name: Build Windows installer and zip
-        run: dotnet build installer/SyncGuard.Setup -c Release -p:BuildProjectReferences=false
-      - name: Verify release artifacts
-        run: |
-          VERSION='${{ steps.meta.outputs.version }}'
-          python3 tools/check-package.py
-          FILES=("dist/SyncGuard-${VERSION}-Setup.exe" "dist/SyncGuard-${VERSION}.zip")
-          if [ -f "dist/SyncGuard/SyncGuard.update" ]; then
-            FILES+=("dist/SyncGuard/SyncGuard.update")
-          fi
-          sha256sum "${FILES[@]}" > dist/SHA256SUMS.txt
-      - name: Publish the verified tag
+      - run: dotnet run --project tests/SyncGuard.Logic.Tests
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - id: check
+        name: Verify provenance and the exact update bytes
         env:
           GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/promote_release.py verify
+
+  sign:
+    name: Approve and sign SyncGuard ${{ needs.verify.outputs.version }}
+    needs: verify
+    if: >-
+      needs.verify.outputs.digest != '' &&
+      github.ref == 'refs/heads/main' &&
+      github.triggering_actor == github.repository_owner
+    environment:
+      name: release
+      url: https://github.com/nikita-voronoy/syncguard-wh40krt/commit/${{ needs.verify.outputs.candidate }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      signature: ${{ steps.rsa.outputs.signature }}
+    steps:
+      # No checkout, actions, build tools, caches or artifacts on this runner.
+      - name: Recheck the public reservation after waiting for approval
+        env:
+          CANDIDATE: ${{ needs.verify.outputs.candidate }}
+          VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          VERSION='${{ steps.meta.outputs.version }}'
-          TAG='${{ steps.meta.outputs.tag }}'
-          TITLE="SyncGuard ${VERSION}"
-          NOTES_ARGS=(--generate-notes)
-          if [ -f "docs/releases/${VERSION}.md" ]; then
-            NOTES_ARGS=(--notes-file "docs/releases/${VERSION}.md")
-          fi
-          ASSETS=(
-            "dist/SyncGuard-${VERSION}-Setup.exe"
-            "dist/SyncGuard-${VERSION}.zip"
-            "dist/SHA256SUMS.txt"
-          )
-          if [ -f "dist/SyncGuard/SyncGuard.update" ]; then
-            ASSETS+=("dist/SyncGuard/SyncGuard.update")
-          fi
-          gh release create "${TAG}" "${ASSETS[@]}" "${NOTES_ARGS[@]}" --verify-tag --title "${TITLE}"
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          refs="$(git ls-remote --refs https://github.com/nikita-voronoy/syncguard-wh40krt.git \
+            "refs/heads/rc/$VERSION" "refs/heads/rc/abandoned-$VERSION" "refs/tags/v$VERSION")"
+          [[ "$refs" == "$CANDIDATE"$'\t'"refs/heads/rc/$VERSION" ]]
+      - id: rsa
+        name: Sign the reviewed SHA-256 digest with the environment key
+        shell: python3 -IS {0}
+        env:
+          BODY_SHA256: ${{ needs.verify.outputs.digest }}
+          SIGNING_KEY: ${{ secrets.SYNCGUARD_SIGNING_KEY }}
+        run: |
+          import base64, os, re, subprocess
+          digest = os.environ["BODY_SHA256"]
+          key = os.environ.pop("SIGNING_KEY", "")
+          if not key or not re.fullmatch(r"[0-9a-f]{64}", digest):
+              raise SystemExit("Missing signing key or invalid digest")
+          # No key on disk, in command arguments, subprocess environment or job outputs.
+          fd = os.memfd_create("signing-key")
+          try:
+              os.write(fd, key.encode("ascii"))
+              os.lseek(fd, 0, os.SEEK_SET)
+              result = subprocess.run(
+                  ["/usr/bin/openssl", "pkeyutl", "-sign", "-inkey", f"/proc/self/fd/{fd}",
+                   "-pkeyopt", "rsa_padding_mode:pkcs1", "-pkeyopt", "digest:sha256"],
+                  input=bytes.fromhex(digest), pass_fds=(fd,), env={}, capture_output=True, timeout=15)
+          finally:
+              os.close(fd)
+          if result.returncode or len(result.stdout) != 384:
+              raise SystemExit("Expected the SyncGuard RSA-3072 signing key")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as output:
+              print("signature=" + base64.b64encode(result.stdout).decode("ascii"), file=output)
+
+  publish:
+    needs: [verify, sign]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Verify with the client key, build installers and publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_CANDIDATE: ${{ needs.verify.outputs.candidate }}
+          BODY_SHA256: ${{ needs.verify.outputs.digest }}
+          SIGNATURE: ${{ needs.sign.outputs.signature }}
+        run: python3 -I tools/promote_release.py publish
