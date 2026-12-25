@@ -91,7 +91,7 @@ class CandidateTest(unittest.TestCase):
         rc.git("tag", "v0.8.1", self.sha)
         gh = Mock()
         with patch("sys.stdout", new_callable=io.StringIO) as out:
-            cli.publish(gh, self.tmp / "done", self.source, "0.8.1", self.tmp)
+            cli.publish(gh, self.tmp / "done", self.source, "0.8.1")
         self.assertIn("No changes", out.getvalue())
         self.assertEqual(gh.mock_calls, [])
 
@@ -106,7 +106,7 @@ class CandidateTest(unittest.TestCase):
     def test_more_than_one_pending_is_not_implicitly_published(self):
         rc.git("update-ref", rc.RC + "0.9.0", self.source)
         with self.assertRaisesRegex(ValueError, "Multiple pending"):
-            cli.prepare(None, self.stage, self.source, "0.8.0", self.tmp)
+            cli.prepare(None, self.stage, self.source, "0.8.0")
 
     def test_rejects_candidate_outside_main(self):
         with self.assertRaisesRegex(ValueError, "reviewed main"):
@@ -126,25 +126,97 @@ class CandidateTest(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
                     rc.restore(Path(tmp) / "rc", "0.8.1", changed, "0.8.0", self.source)
 
-    def test_declining_never_reserves_or_signs(self):
+    def test_invalid_environment_never_reserves(self):
         rc.git("update-ref", "-d", rc.RC + "0.8.1")
         gh = Mock()
-        gh.tag.return_value = None
+        gh.check_environment.side_effect = ValueError("missing approval")
         with (patch.object(build, "build"), patch.object(build, "verify"),
-              patch.object(cli, "confirm", side_effect=ValueError("Cancelled")),
-              patch("sys.stdout", new_callable=io.StringIO),
-              patch.object(rc, "push_once") as push, patch.object(build, "sign") as sign,
-              self.assertRaisesRegex(ValueError, "Cancelled")):
-            cli.publish(gh, self.tmp / "decline", self.source, "0.8.0", self.tmp)
+              patch.object(rc, "push_once") as push, self.assertRaisesRegex(ValueError, "missing approval")):
+            cli.publish(gh, self.tmp / "decline", self.source, "0.8.0")
         push.assert_not_called()
-        sign.assert_not_called()
 
-    def test_modified_bytes_at_signing_are_rejected(self):
-        approved = build.fingerprints(build.payload(self.stage))
-        (self.stage / rc.DIST / "SyncGuard.dll").write_bytes(b"other")
-        with patch.object(build, "sign") as sign, self.assertRaisesRegex(ValueError, "approved files"):
-            build.approved_update(self.stage, "0.8.1", self.source, approved, self.tmp / "cache")
-        sign.assert_not_called()
+    def configure_api(self):
+        gh = Mock()
+        gh.latest.return_value = "0.8.0"
+        previous = rc.git("rev-parse", "v0.8.0")
+        gh.tag.side_effect = lambda version: previous if version == "0.8.0" else None
+        gh.candidate.return_value = self.sha
+        gh.request.return_value = {"workflow_runs": [{
+            "head_sha": self.sha, "head_branch": "rc/0.8.1", "path": ".github/workflows/ci.yml",
+            "event": "push", "conclusion": "success", "actor": {"login": rc.REPO.split("/")[0]},
+            "head_repository": {"full_name": rc.REPO},
+        }]}
+        return gh
+
+    def test_manual_retry_cannot_bypass_failed_or_unrelated_ci(self):
+        gh = self.configure_api()
+        for field, value in (("conclusion", "failure"), ("head_sha", self.source),
+                             ("event", "pull_request"), ("head_branch", "main")):
+            with self.subTest(field=field):
+                run = gh.request.return_value["workflow_runs"][0]
+                with patch.dict(run, {field: value}), self.assertRaisesRegex(ValueError, "successful owner CI"):
+                    ci.require_ci(gh, self.sha, "0.8.1")
+        gh.request.return_value = {"workflow_runs": []}
+        with self.assertRaisesRegex(ValueError, "successful owner CI"):
+            ci.require_ci(gh, self.sha, "0.8.1")
+
+    def test_repeated_local_command_reuses_branch_without_upload_or_credentials(self):
+        gh = self.configure_api()
+        with (patch.object(build, "verify"), patch.object(build, "build") as compile_mod,
+              patch.object(rc, "push_once") as push, patch("sys.stdout", new_callable=io.StringIO)):
+            cli.publish(gh, self.tmp / "repeat", self.source, "0.8.0")
+        compile_mod.assert_not_called()
+        push.assert_not_called()
+        gh.draft.assert_not_called()
+        gh.put.assert_not_called()
+        gh.check_environment.assert_called_once_with()
+
+    def test_summary_and_signature_are_bound_to_verified_bytes(self):
+        gh = self.configure_api()
+        summary = io.StringIO()
+        with patch.object(ci, "ROOT", self.repo), patch.object(ci, "run") as verify:
+            info = ci.inspect_release(gh, self.tmp / "approval", self.sha, self.source, summary)
+            self.assertEqual(verify.call_args.args[-1], "payload")
+            self.assertEqual(info["digest"], rc.sha256(ci.message(self.stage, "0.8.1")))
+            for expected in (self.sha, self.source, info["digest"], *rc.FILES):
+                self.assertIn(expected, summary.getvalue())
+            with self.assertRaisesRegex(ValueError, "approved update changed"):
+                ci.stage(gh, self.tmp / "different", self.sha, self.source, "0" * 64, "")
+            verify.side_effect = ValueError("client signature verification failed")
+            with self.assertRaisesRegex(ValueError, "client signature"):
+                ci.stage(gh, self.tmp / "invalid", self.sha, self.source, info["digest"], "A" * 512)
+            gh.draft.assert_not_called()
+            gh.put.assert_not_called()
+
+    def test_retirement_while_waiting_blocks_publication(self):
+        gh = self.configure_api()
+        gh.candidate.side_effect = ValueError("Release has been retired")
+        with self.assertRaisesRegex(ValueError, "retired"):
+            ci.stage(gh, self.tmp / "cancel", self.sha, self.source, "0" * 64, "")
+        gh.draft.assert_not_called()
+
+    def test_only_an_owner_push_from_the_canonical_repo_is_eligible(self):
+        owner = rc.REPO.split("/")[0]
+        env = dict(GITHUB_REPOSITORY=rc.REPO, GITHUB_EVENT_NAME="workflow_run",
+                   GITHUB_ACTOR=owner, GITHUB_TRIGGERING_ACTOR=owner, GITHUB_REF="refs/heads/main",
+                   GITHUB_SHA=self.source)
+        run = dict(event="push", conclusion="success", path=".github/workflows/ci.yml",
+                   head_repository={"full_name": rc.REPO}, actor={"login": owner},
+                   head_branch="rc/0.8.1", head_sha=self.sha)
+        event = {"workflow_run": run}
+        self.assertEqual(ci.validate_run(env, event, self.source), self.sha)
+        for key, value in [("event", "pull_request"), ("conclusion", "failure"), ("path", "other.yml"),
+                           ("head_repository", {"full_name": "fork/repo"}), ("actor", {"login": "someone"}),
+                           ("head_branch", "rc/abandoned-0.8.1"), ("head_sha", self.source)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                ci.validate_run(env, {"workflow_run": {**run, key: value}}, self.source)
+        for key in ("GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR", "GITHUB_REPOSITORY", "GITHUB_REF", "GITHUB_SHA"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                ci.validate_run({**env, key: "other"}, event, self.source)
+        env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+        self.assertEqual(ci.validate_run(env, {"inputs": {"candidate": self.sha}}, self.source), self.sha)
+        with self.assertRaises(ValueError):
+            ci.validate_run(env, {"inputs": {"candidate": "main"}}, self.source)
 
 
 class DraftTest(unittest.TestCase):
@@ -166,11 +238,36 @@ class DraftTest(unittest.TestCase):
         self.gh.request.return_value = [{"type": name} for name in rules]
         self.gh.check_reservation_rules("0.8.1")
 
-    def test_dispatch_only_receives_identifiers_and_digest(self):
-        self.gh.request.return_value = {"html_url": "run"}
-        self.assertEqual(self.gh.dispatch(self.c, 12, "0" * 64), "run")
-        self.gh.request.assert_called_once_with("actions/workflows/release.yml/dispatches", "POST",
-            obj={"ref": "main", "inputs": {"candidate": self.c, "draft_id": "12", "update_sha256": "0" * 64}})
+    def test_owner_review_main_only_and_no_bypass_are_all_required(self):
+        owner = {"type": "User", "reviewer": {"login": rc.REPO.split("/")[0]}}
+        gate = {"type": "required_reviewers", "prevent_self_review": False, "reviewers": [owner]}
+        policy = {"protected_branches": False, "custom_branch_policies": True}
+        env = {"name": "release", "protection_rules": [gate], "can_admins_bypass": False,
+               "deployment_branch_policy": policy}
+        branch = {"type": "branch", "name": "main"}
+        rules = {"total_count": 1, "branch_policies": [branch]}
+        self.gh.request.side_effect = [env, rules]
+        self.gh.check_environment()
+        for settings in (dict(env, can_admins_bypass=True), dict(env, protection_rules=[]),
+                         dict(env, protection_rules=[dict(gate, reviewers=[owner, owner])]),
+                         dict(env, deployment_branch_policy=None),
+                         dict(env, protection_rules=[dict(gate, prevent_self_review=True)])):
+            self.gh.request.side_effect = [settings, rules]
+            with self.assertRaises(ValueError):
+                self.gh.check_environment()
+        for entry in (dict(branch, name="*"), dict(branch, type="tag")):
+            self.gh.request.side_effect = [env, dict(rules, branch_policies=[entry])]
+            with self.assertRaisesRegex(ValueError, "main branch"):
+                self.gh.check_environment()
+
+    def test_local_api_never_sends_a_token_or_mutates(self):
+        gh = api.GitHub()
+        with patch.object(gh._client, "open", return_value=io.BytesIO(b'{}')) as send:
+            gh.request("environments/release")
+            self.assertFalse(send.call_args.args[0].has_header("Authorization"))
+            with self.assertRaises(ValueError):
+                gh.request("releases", "POST", obj={})
+            self.assertEqual(send.call_count, 1)
 
     def test_matching_draft_and_asset_are_reused(self):
         self.gh.request.side_effect = [[self.item], self.item, self.update]
@@ -259,6 +356,7 @@ class DraftTest(unittest.TestCase):
         self.gh.tag = tag
         self.gh.latest = Mock(return_value="0.8.0")
         self.gh.check_reservation_rules = Mock()
+        self.gh.check_environment = Mock()
         self.gh.candidate = Mock(return_value=self.c)
         self.gh.read = lambda asset: stored[asset["name"]]
         self.gh.request.side_effect = upload

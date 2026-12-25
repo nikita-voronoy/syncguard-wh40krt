@@ -2,22 +2,11 @@
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from release_candidate import REPO, UPDATE, number, require, sha256
-
-
-def credentials():
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if not token and shutil.which("gh"):
-        token = subprocess.check_output(["gh", "auth", "token", "--hostname", "github.com"], text=True).strip()
-    require(token, "Use gh auth login or set GH_TOKEN for this repository (Contents and Actions: write)")
-    return token
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -26,17 +15,20 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class GitHub:
-    def __init__(self, token):
+    def __init__(self, token=None):
         self._token = token
         self._client = urllib.request.build_opener(NoRedirect)
 
     def request(self, path, method="GET", *, obj=None, upload=None, download=False, optional=False):
         host = "uploads.github.com" if upload is not None else "api.github.com"
         url = f"https://{host}/repos/{REPO}/{path}"
-        headers = {"Authorization": "Bearer " + self._token, "X-GitHub-Api-Version": "2026-03-10",
+        require(self._token or method == "GET", "Local release commands only read the GitHub API")
+        headers = {"X-GitHub-Api-Version": "2026-03-10",
                    "Accept": "application/octet-stream" if download else "application/vnd.github+json",
                    "Content-Type": "application/octet-stream" if upload is not None else "application/json",
                    "User-Agent": "SyncGuard-release"}
+        if self._token:
+            headers["Authorization"] = "Bearer " + self._token
         data = json.dumps(obj).encode() if obj is not None else upload
         req = urllib.request.Request(url, headers=headers, data=data, method=method)
         try:
@@ -64,6 +56,20 @@ class GitHub:
         rules = self.request("rules/branches/rc%2F" + version)
         require({"creation", "update", "deletion", "non_fast_forward"} <= {rule["type"] for rule in rules},
                 "Missing rc/* protections. See docs/publishing.md before signing.")
+
+    def check_environment(self):
+        # GitHub can implicitly create an environment if it was deleted. Fail closed.
+        env = self.request("environments/release")
+        approvals = [rule for rule in env["protection_rules"] if rule["type"] == "required_reviewers"]
+        require(env["name"] == "release" and env["can_admins_bypass"] is False
+                and len(approvals) == 1 and approvals[0]["prevent_self_review"] is False
+                and [(x["type"], x["reviewer"]["login"]) for x in approvals[0]["reviewers"]]
+                == [("User", REPO.split("/")[0])], "Release requires approval by the owner without admin bypass")
+        policies = self.request("environments/release/deployment-branch-policies")
+        require(env["deployment_branch_policy"] == {"protected_branches": False, "custom_branch_policies": True}
+                and policies["total_count"] == 1
+                and [(r["type"], r["name"]) for r in policies["branch_policies"]] == [("branch", "main")],
+                "Only the main branch may use the release environment")
 
     def latest(self):
         tag = self.request("releases/latest")["tag_name"]
@@ -128,12 +134,6 @@ class GitHub:
                 return
         path = f"releases/{int(release_id)}/assets?name=" + urllib.parse.quote(name, safe="")
         verify_asset(self, self.request(path, "POST", upload=data), data)
-
-    def dispatch(self, candidate, release_id, digest):
-        inputs = {"candidate": candidate, "draft_id": str(release_id), "update_sha256": digest}
-        result = self.request("actions/workflows/release.yml/dispatches", "POST",
-                              obj={"ref": "main", "inputs": inputs})
-        return (result or {}).get("html_url", f"https://github.com/{REPO}/actions/workflows/release.yml")
 
     def publish(self, release_id, candidate, version, notes):
         self.request(f"releases/{int(release_id)}", "PATCH",

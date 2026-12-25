@@ -5,14 +5,13 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import struct
 import subprocess
 import tempfile
 
-from release_candidate import DIST, FILES, ROOT, UPDATE, require, sha256
+from release_candidate import DIST, FILES, require, sha256
 
 
-def isolated(mounts, command, *, data=None):
+def isolated(mounts, command):
     require(Path("/usr/bin/bwrap").is_file(), "Publishing requires bubblewrap on Linux")
     args = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
             "--ro-bind", "/usr", "/usr", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
@@ -32,10 +31,8 @@ def isolated(mounts, command, *, data=None):
         users = Path(tmp) / "passwd"
         users.write_text(f"build:x:{os.getuid()}:{os.getgid()}:Build:/tmp:/bin/sh\n")
         args += ["--ro-bind", str(users), "/etc/passwd"]
-        return subprocess.run([*args, *map(str, mounts), "--", *command], check=True, input=data,
-                              stdin=subprocess.DEVNULL if data is None else None,
-                              stdout=subprocess.PIPE if data is not None else None, timeout=600,
-                              env={"PATH": "/usr/bin:/bin"}).stdout
+        subprocess.run([*args, *map(str, mounts), "--", *command], check=True, stdin=subprocess.DEVNULL,
+                       timeout=600, env={"PATH": "/usr/bin:/bin"})
 
 
 def build(folder, source):
@@ -68,7 +65,7 @@ def build(folder, source):
                 target.write_bytes(path.read_bytes())
 
 
-def verify(folder, version, source, signed=False):
+def verify(folder, version, source):
     # Build the verifier separately from the compiler output. Only reviewed inputs are copied in.
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "verify"
@@ -76,7 +73,7 @@ def verify(folder, version, source, signed=False):
         (copy / "NuGet.Config").write_text("<configuration><packageSources><clear /></packageSources></configuration>")
         isolated(["--bind", copy, "/build", "--chdir", "/build"],
                  ["dotnet", "run", "--project", "tools/SyncGuard.Pack", "-c", "Release", "--",
-                  "verify", "/build", version, source, "signed" if signed else "payload"])
+                  "verify", "/build", version, source, "payload"])
 
 
 def payload(folder):
@@ -85,41 +82,3 @@ def payload(folder):
 
 def fingerprints(files):
     return {name: sha256(data) for name, data in files.items()}
-
-
-def block(data):
-    return struct.pack("<I", len(data)) + data
-
-
-def sign(version, files, key):
-    """Only the system OpenSSL process gets the PEM. No repository tool is mounted here."""
-    require(tuple(files) == FILES, "Unexpected payload files")
-    key = key.expanduser().resolve(strict=True)
-    info = key.stat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
-            "The signing key must be a private file owned by you (mode 0600)")
-    # SGUP1 framing from UpdatePackage.Body. The actual client parser verifies the result before upload.
-    body = block(version.encode()) + struct.pack("<I", len(FILES))
-    for name in FILES:
-        body += block(name.encode()) + block(files[name])
-    signature = isolated(["--ro-bind", key, "/private.pem", "--chdir", "/tmp"],
-                         ["openssl", "dgst", "-sha256", "-sign", "/private.pem"], data=body)
-    return b"SGUP1" + block(signature) + body
-
-
-def approved_update(folder, version, source, approved, cache):
-    files = payload(folder)
-    require(fingerprints(files) == approved, "The approved files changed")
-    if cache.exists():
-        update = cache.read_bytes()
-    else:
-        key = Path(os.environ.get("SYNCGUARD_SIGNING_KEY", ROOT / "keys/update-signing.pem"))
-        update = sign(version, files, key)
-    (folder / DIST / UPDATE).write_bytes(update)
-    verify(folder, version, source, signed=True)
-    if not cache.exists():
-        cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        temporary = cache.with_suffix(".tmp")
-        temporary.write_bytes(update)
-        os.replace(temporary, cache)
-    return update

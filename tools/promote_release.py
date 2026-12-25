@@ -1,9 +1,12 @@
-"""GitHub-side verification and publication. Receives a draft reference, never a signing key."""
+"""GitHub-side verification and publication. The private key never reaches this runner."""
 from __future__ import annotations
 
+import base64
+import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -59,22 +62,122 @@ def review(api, item, candidate, version, files):
         remote.verify_asset(api, found[name], data)
 
 
+def message(folder, version):
+    """The exact SGUP1 payload verified by UpdatePackage.Open on installed clients."""
+    def block(data):
+        return struct.pack("<I", len(data)) + data
+
+    rc.number(version)
+    body = block(version.encode()) + struct.pack("<I", len(rc.FILES))
+    for name in rc.FILES:
+        body += block(name.encode()) + block((folder / DIST / name).read_bytes())
+    require(len(body) + len(b"SGUP1") + 4 + 384 <= 4 * 1024 * 1024, "Update too large")
+    return body
+
+
+def is_owner_ci(run):
+    return (run["event"] == "push" and run["conclusion"] == "success"
+            and run["path"] == ".github/workflows/ci.yml" and run["head_repository"]["full_name"] == REPO
+            and run["actor"]["login"] == REPO.split("/")[0])
+
+
+def require_ci(api, candidate, version):
+    # A manual retry must meet the same conditions as the automatic trigger.
+    rc.number(version)
+    require(rc.SHA.fullmatch(candidate), "Invalid CI commit")
+    result = api.request(f"actions/workflows/ci.yml/runs?branch=rc%2F{version}&head_sha={candidate}&event=push&per_page=1")
+    runs = result["workflow_runs"]
+    require(runs and is_owner_ci(runs[0]) and runs[0]["head_sha"] == candidate
+            and runs[0]["head_branch"] == "rc/" + version, "No successful owner CI run for this candidate")
+
+
+def load_candidate(api, folder, candidate, main):
+    require(rc.SHA.fullmatch(candidate), "Invalid candidate SHA")
+    versions = [v for v, sha in rc.reservations()[0].items() if sha == candidate]
+    require(len(versions) == 1, "Expected exactly one reserved release for this commit")
+    version = versions[0]
+    require(api.candidate(version) == candidate, "Wrong or retired reservation")
+    previous = api.latest()
+    if rc.number(version) <= rc.number(previous):
+        # A successful publish can be followed by a timeout. Verify it without signing again.
+        require(api.tag(version) == candidate, "Another release superseded the candidate")
+        item = api.request("releases/tags/v" + version)
+        require(not item["draft"], "Unexpected draft for a released version")
+        published(api, item, candidate, version)
+        return None
+    api.check_environment()
+    api.check_reservation_rules(version)
+    require_ci(api, candidate, version)
+    require(api.tag(version) is None, "Tag already exists without a corresponding published release")
+    require(api.tag(previous) == git("rev-parse", f"v{previous}^{{commit}}"), "Previous tag changed")
+    source = rc.restore(folder, version, candidate, previous, main)
+    key = "src/SyncGuard/Core/UpdateKey.cs"
+    require(git("show", f"v{previous}:{key}", raw=True) == (ROOT / key).read_bytes() == (folder / key).read_bytes(),
+            "Update trust key changed")
+    return version, source, message(folder, version)
+
+
+def inspect_release(api, folder, candidate, main, summary):
+    release = load_candidate(api, folder, candidate, main)
+    if release is None:
+        return {}
+    version, source, body = release
+    # Only reviewed main provides the verifier. Candidate binaries are treated as data.
+    run(ROOT, "dotnet", "run", "--project", "tools/SyncGuard.Pack", "-c", "Release", "--",
+        "verify", str(folder), version, source, "payload")
+    digest = sha256(body)
+    summary.write(f"## Review SyncGuard {version}\n\n")
+    for name, commit in (("Source", source), ("Reserved build", candidate), ("Workflow", main)):
+        summary.write(f"- [{name} `{commit}`](https://github.com/{REPO}/commit/{commit})\n")
+    summary.write(f"- [Release notes](https://github.com/{REPO}/blob/{candidate}/docs/releases/{version}.md)\n")
+    summary.write("\n| File | SHA-256 |\n|---|---|\n")
+    for name in rc.FILES:
+        summary.write(f"| {name} | `{sha256((folder / DIST / name).read_bytes())}` |\n")
+    summary.write(f"| Update body | `{digest}` |\n\n")
+    summary.write("Approval authorizes this exact update, including lobby transfers. "
+                  "Its detached signature can be public before the installers are published.\n")
+    return {"candidate": candidate, "version": version, "digest": digest}
+
+
+def stage(api, folder, candidate, main, digest, encoded):
+    release = load_candidate(api, folder, candidate, main)
+    if release is None:
+        return None
+    version, source, body = release
+    require(sha256(body) == digest, "The approved update changed")
+    signature = base64.b64decode(encoded, validate=True)
+    require(len(signature) == 384, "Expected the SyncGuard RSA-3072 signature")
+    update = b"SGUP1" + struct.pack("<I", len(signature)) + signature + body
+    (folder / DIST / UPDATE).write_bytes(update)
+    # Reject a wrong key, corrupt signature or stale DLL before writing anything to GitHub.
+    run(ROOT, "dotnet", "run", "--project", "tools/SyncGuard.Pack", "-c", "Release", "--",
+        "verify", str(folder), version, source, "signed")
+    require(api.candidate(version) == candidate, "Retired release")
+    notes = (folder / f"docs/releases/{version}.md").read_text(encoding="utf-8")
+    item = api.draft(version, candidate, notes)
+    remote.check_target(api, item, candidate, version)
+    api.put(item["id"], UPDATE, update)
+    return item["id"], sha256(update)
+
+
+def published(api, item, candidate, version):
+    names = remote.check_target(api, item, candidate, version)
+    found = remote.assets(item)
+    require(set(found) == names, "Incomplete published release")
+    files = {n: api.read(found[n]) for n in names if n != "SHA256SUMS.txt"}
+    require(api.read(found["SHA256SUMS.txt"]) == checksums(files), "Published files conflict with the checksums")
+    print(f"Release {version} is already published.")
+
+
 def promote(api, folder, candidate, release_id, digest, main):
     require(rc.SHA.fullmatch(candidate) and re.fullmatch(r"[0-9a-f]{64}", digest), "Invalid promotion inputs")
     item = api.get(release_id)
     version = item["tag_name"].removeprefix("v")
     rc.number(version)
-    names = remote.check_target(api, item, candidate, version)
+    remote.check_target(api, item, candidate, version)
     update = remote.download_update(api, item, digest)
     if not item["draft"]:
-        # A successful PATCH can be followed by a timeout. Reconcile without moving 'latest'.
-        found = remote.assets(item)
-        require(set(found) == names, "Incomplete published release")
-        files = {n: api.read(found[n]) for n in names if n != "SHA256SUMS.txt"}
-        require(files[UPDATE] == update and api.read(found["SHA256SUMS.txt"]) == checksums(files),
-                "Published files conflict with the checksums")
-        print(f"Release {version} is already published.")
-        return
+        return published(api, item, candidate, version)
 
     api.check_reservation_rules(version)
     previous = api.latest()
@@ -90,6 +193,7 @@ def promote(api, folder, candidate, release_id, digest, main):
     current = api.get(release_id)
     require(current["draft"], "Draft was published concurrently")
     review(api, current, candidate, version, files)
+    api.check_environment()
     require(api.latest() == previous and api.candidate(version) == candidate, "Superseded candidate")
     notes = (folder / f"docs/releases/{version}.md").read_text(encoding="utf-8")
     # GitHub creates a missing tag at the exact target commit when the draft is published.
@@ -100,16 +204,45 @@ def promote(api, folder, candidate, release_id, digest, main):
     print(f"Published https://github.com/{REPO}/releases/tag/v{version}")
 
 
+def validate_run(env, event, head):
+    owner = REPO.split("/")[0]
+    require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_REF"] == "refs/heads/main"
+            and env["GITHUB_SHA"] == head and env["GITHUB_ACTOR"] == env["GITHUB_TRIGGERING_ACTOR"] == owner,
+            "Expected the owner's release run on main")
+    if env["GITHUB_EVENT_NAME"] == "workflow_run":
+        run = event["workflow_run"]
+        require(is_owner_ci(run) and re.fullmatch(r"rc/[0-9]+\.[0-9]+\.[0-9]+", run["head_branch"]),
+                "Expected successful CI on an owner-created release branch")
+        candidate = run["head_sha"]
+        require(git("rev-parse", "refs/remotes/origin/" + run["head_branch"]) == candidate,
+                "CI did not run on the reserved commit")
+    else:
+        require(env["GITHUB_EVENT_NAME"] == "workflow_dispatch", "Unexpected release trigger")
+        candidate = event["inputs"]["candidate"]
+    require(rc.SHA.fullmatch(candidate), "Invalid candidate SHA")
+    return candidate
+
+
 def main():
     env = os.environ
-    require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
-            and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_SHA"] == git("rev-parse", "HEAD")
-            and env["GITHUB_ACTOR"] == REPO.split("/")[0], "Expected the owner's dispatch on main")
-    require(re.fullmatch("[1-9][0-9]*", env["DRAFT_ID"]), "Invalid draft ID")
+    head = git("rev-parse", "HEAD")
+    event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    candidate = validate_run(env, event, head)
     api = remote.GitHub(env.pop("GH_TOKEN"))
     with tempfile.TemporaryDirectory() as tmp:
-        promote(api, Path(tmp) / "candidate", env["CANDIDATE"], int(env["DRAFT_ID"]),
-                env["UPDATE_SHA256"], env["GITHUB_SHA"])
+        folder = Path(tmp) / "candidate"
+        if sys.argv[1:] == ["verify"]:
+            with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                outputs = inspect_release(api, folder, candidate, head, summary)
+            with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                for name, value in outputs.items():
+                    print(f"{name}={value}", file=output)
+        else:
+            require(sys.argv[1:] == ["publish"] and candidate == env["APPROVED_CANDIDATE"],
+                    "Wrong publication target")
+            draft = stage(api, folder, candidate, head, env["BODY_SHA256"], env.pop("SIGNATURE"))
+            if draft is not None:
+                promote(api, Path(tmp) / "publish", candidate, *draft, head)
 
 
 if __name__ == "__main__":

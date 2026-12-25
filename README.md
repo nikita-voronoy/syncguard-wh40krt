@@ -252,7 +252,7 @@ This produces in `dist`:
 
 The installer works on the .NET Framework built into Windows 10/11 and is unsigned, so SmartScreen warns on first launch ("More info" → "Run anyway"). It was verified under Proton/wine and Linux scripts; real Windows GUI has not been tested.
 
-The maintainer runs `./release publish` after code review. GitHub Actions verifies the signed update and both installers before publication. See [Publishing and recovery](docs/publishing.md).
+After review the maintainer runs `./release publish` to build against the installed game. GitHub Actions checks the candidate, waits for the owner's approval, signs the update and verifies the ZIP and EXE before publishing. See [Publishing and recovery](docs/publishing.md).
 
 ## Project layout
 

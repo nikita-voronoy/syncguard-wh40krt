@@ -154,12 +154,13 @@ def push_once(version, commit, *, abandon=False):
     git("push", "--quiet", "--force-with-lease=" + ref + ":", "origin", commit + ":" + ref)
 
 
-def restore(folder, version, candidate, previous, main):
+def restore(folder, version, candidate, previous, main, *, unpublished=False):
     """Recreate metadata from main. Treat the candidate as data, never as a source of tools."""
     number(version)
     number(previous)
     require(SHA.fullmatch(candidate) and SHA.fullmatch(main), "Bad commit SHA")
-    require(pending(previous) == {version: candidate}, "Candidate was retired, superseded or conflicts")
+    expected_refs = {} if unpublished else {version: candidate}
+    require(pending(previous) == expected_refs, "Candidate was retired, superseded or conflicts")
     source = git("show", "-s", "--format=%P", candidate)
     require(SHA.fullmatch(source) and source in git("rev-list", "--first-parent", main).splitlines(),
             "Candidate must be a single child of a reviewed main commit")

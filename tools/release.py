@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_api as remote
 import release_build as builder
 import release_candidate as rc
-from release_candidate import DIST, ROOT, REPO, UPDATE, git, require, sha256
+from release_candidate import REPO, git, require
 
 
 def refresh():
@@ -59,69 +59,55 @@ def ensure_previous(api, previous):
             "Previous release changed or is missing")
 
 
-def prepare(api, folder, source, previous, cache):
+def prepare(api, folder, source, previous):
     active = rc.pending(previous)
     if active:
         require(len(active) == 1, "Multiple pending candidates. Inspect and retire the unwanted version first")
         version, candidate = next(iter(active.items()))
-        print(f"Resuming {version} at {candidate}")
         base = rc.restore(folder, version, candidate, previous, source)
-        # Without a cached signature a remote reservation alone is not approval to sign.
-        if not (cache / candidate / UPDATE).is_file():
-            before = builder.fingerprints(builder.payload(folder))
-            builder.build(folder, base)
-            require(before == builder.fingerprints(builder.payload(folder)),
-                    "Rebuild differs from the reserved candidate")
+        print(f"Reusing reserved version {version} from {base}")
     else:
-        base, candidate = source, None
         version, commits = rc.plan(source, previous)
         date = datetime.now(timezone.utc).date().isoformat()
+        base, candidate = source, None
         rc.export(source, folder)
         rc.render(folder, previous, version, commits, date)
         builder.build(folder, source)
+
     builder.verify(folder, version, base)
     api.check_reservation_rules(version)
-    approved = builder.fingerprints(builder.payload(folder))
-    require(api.tag(version) in (None, candidate), "Conflicting release tag")
+    api.check_environment()
+    require(api.tag(version) is None, "Conflicting release tag")
     require(git("show", f"v{previous}:src/SyncGuard/Core/UpdateKey.cs", raw=True)
             == (folder / "src/SyncGuard/Core/UpdateKey.cs").read_bytes(), "Public update key changed")
-    print(f"SyncGuard {version} from {base}\nReview the files in {folder / DIST}")
+    approved = builder.fingerprints(builder.payload(folder))
+    print(f"Unsigned SyncGuard {version} from {base}")
     for name, digest in approved.items():
         print(digest, name)
     print((folder / f"docs/releases/{version}.md").read_text(encoding="utf-8"))
-    print("This authorizes these exact bytes for signed updates, including in the lobby.")
-    confirm(f"publish {version}")
-    require(builder.fingerprints(builder.payload(folder)) == approved, "Files changed during review")
     ensure_previous(api, previous)
+
     if not candidate:
         candidate = rc.commit_candidate(folder, base, previous, version, date)
+        restored = folder.parent / "reserved"
+        # Check the exact ref locally before its first and only push.
+        rc.restore(restored, version, candidate, previous, source, unpublished=True)
+        require(builder.fingerprints(builder.payload(restored)) == approved, "Reservation differs from checked files")
         rc.push_once(version, candidate)
-    refresh()
-    # Reconstruct the reservation independently, including locally generated release notes.
-    restored = folder.parent / "reserved"
-    rc.restore(restored, version, candidate, previous, git("rev-parse", "origin/main"))
-    require(builder.fingerprints(builder.payload(restored)) == approved, "Reservation does not match review")
-    ensure_previous(api, previous)
-    require(api.candidate(version) == candidate, "The live reservation changed")
-    return version, candidate, base, approved, restored
+    return version, candidate
 
 
-def publish(api, folder, source, previous, cache):
+def publish(api, folder, source, previous):
     try:
-        version, candidate, base, approved, reserved = prepare(api, folder, source, previous, cache)
+        version, candidate = prepare(api, folder, source, previous)
     except rc.NoChanges as idle:
-        # A pending reservation with a different history is a conflict, not a completed run.
         if rc.pending(previous):
             raise
         print(idle)
         return
     print("Reserved", version, candidate)
-    update = builder.approved_update(reserved, version, base, approved, cache / candidate / UPDATE)
-    notes = (reserved / f"docs/releases/{version}.md").read_text(encoding="utf-8")
-    draft = api.draft(version, candidate, notes)
-    remote.check_target(api, draft, candidate, version)
-    api.put(draft["id"], UPDATE, update)
-    print("Release checks:", api.dispatch(candidate, draft["id"], sha256(update)))
+    print(f"Review the Release job and approve in GitHub after CI: https://github.com/{REPO}/actions")
+    print("If CI was interrupted, rerun it for rc/" + version + " or use the Release workflow with the SHA above.")
 
 
 def abandon(api, version, previous):
@@ -138,7 +124,7 @@ def main():
     parser = argparse.ArgumentParser(prog="./release", description=__doc__)
     cmds = parser.add_subparsers(dest="action", required=True)
     cmds.add_parser("check", help="build this clean commit offline without credentials")
-    cmds.add_parser("publish", help="prepare, approve and dispatch a new or pending release")
+    cmds.add_parser("publish", help="build and reserve an unsigned update for approval on GitHub")
     cmds.add_parser("abandon", help="retire a pending version permanently").add_argument("version")
     args = parser.parse_args()
     os.umask(0o077)
@@ -152,13 +138,15 @@ def main():
         with (cache / "lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             source = local_main()
-            api = remote.GitHub(remote.credentials())
-            require(api.request("actions/workflows/release.yml")["state"] == "active", "Release workflow is disabled")
+            api = remote.GitHub()
+            for workflow in ("ci", "release"):
+                require(api.request(f"actions/workflows/{workflow}.yml")["state"] == "active",
+                        f"{workflow} workflow is disabled")
             previous = api.latest()
             ensure_previous(api, previous)
             if args.action == "abandon":
                 return abandon(api, args.version, previous)
-            publish(api, folder, source, previous, cache)
+            publish(api, folder, source, previous)
 
 
 if __name__ == "__main__":

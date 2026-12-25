@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'rc/[0-9]*']
   pull_request:
 
 concurrency:
@@ -58,6 +58,7 @@ jobs:
       - name: Reject mixed or incomplete installers
         run: python3 tests/verify_release_packages.py
       - name: Upload packages
+        if: "!startsWith(github.ref, 'refs/heads/rc/')"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SyncGuard-packages

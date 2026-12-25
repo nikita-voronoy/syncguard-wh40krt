@@ -41,7 +41,7 @@ ci(release): publish packages from conventional commits
 
 ## Publishing a stable update
 
-After code review and merge, the maintainer runs `./release publish` from a clean Linux checkout of `main`. Use `./release check` for an offline build and tests without signing. Ordinary pushes, tags and pull requests never publish stable releases.
+After review and merge, the maintainer runs `./release publish` from a clean Linux checkout of `main`. The command reserves an unsigned candidate. Successful CI starts the release workflow on main. Only the owner's approval of the protected `release` deployment permits signing. Use `./release check` for an offline build and tests.
 
 See [Publishing and recovery](docs/publishing.md) for the one-time setup, approval, protected reservations, retry and retirement. The version tag identifies the exact release commit. The tracked files in `main` are a development baseline.
 
