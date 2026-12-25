@@ -11,6 +11,14 @@ The maintainer builds against the installed game on Linux. GitHub signs and publ
 
 **Approval authorizes installation of these exact bytes, including lobby transfers.** The detached signature is passed to the publishing job as public data and may appear in Actions logs before the release is visible. Removing a draft or tag cannot recall signed copies.
 
+## Test the signer without publishing
+
+1. In [Actions → Release](https://github.com/nikita-voronoy/syncguard-wh40krt/actions/workflows/release.yml), run the workflow on `main` with exactly `test` in the candidate field. Only the owner can request this check.
+2. Check the run title **Draft-only signing test of published v0.8.0** and the review summary. The update SHA-256 must be `91a5fbcaf9f5e79838f5ce2db180b5acedd4224db98657c3b04c468ded324f29`. Approve the protected `release` deployment only for that run.
+3. The same isolated signer rechecks the pinned commit and message digest. The result must reproduce the already public signature byte for byte. The packaging job verifies the update with the client key, builds both installers and checks all four files after uploading them to a new temporary draft. The summary records the hashes and confirms cleanup.
+
+The test creates no reservation or tag and never publishes. It does not exercise the automatic candidate trigger or final publication. If a runner is terminated during upload, inspect only the draft named `Temporary signing test syncguard-test-<run id>-<attempt>` and its run link. Remove it if it is still the untouched test draft. Never publish it.
+
 ## One-time setup
 
 - Use Git, Python 3.10+, .NET SDK 10, OpenSSL and Bubblewrap on Linux with user namespaces. Install Rogue Trader and set `RT_GAME_DIR` if needed. Use the original repository as `origin`. Ordinary builds do not need the release key.

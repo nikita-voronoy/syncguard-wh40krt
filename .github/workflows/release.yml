@@ -1,4 +1,7 @@
 name: Release
+run-name: >-
+  ${{ inputs.candidate == 'test' && 'Draft-only signing test of published v0.8.0' ||
+      format('Release {0}', github.event.workflow_run.head_branch || inputs.candidate) }}
 
 on:
   workflow_run:
@@ -8,14 +11,18 @@ on:
   workflow_dispatch:
     inputs:
       candidate:
-        description: Full SHA of the reserved release commit to retry
+        description: "Full reserved commit SHA to retry, or type 'test' to check v0.8.0 in a temporary draft"
         type: string
         required: true
 
 permissions: {}
 
+env:
+  RELEASE_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate == 'test' && 'test' || 'release' }}
+
 concurrency:
-  group: syncguard-stable
+  # A manual test must not replace a queued release.
+  group: ${{ inputs.candidate == 'test' && 'syncguard-draft-test' || 'syncguard-stable' }}
   cancel-in-progress: false
 
 jobs:
@@ -56,10 +63,17 @@ jobs:
         name: Verify provenance and the exact update bytes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I tools/promote_release.py verify
+        run: |
+          if [[ "$RELEASE_MODE" == test ]]; then
+            python3 -I tools/rehearse_release.py verify
+          else
+            python3 -I tools/promote_release.py verify
+          fi
 
   sign:
-    name: Approve and sign SyncGuard ${{ needs.verify.outputs.version }}
+    name: >-
+      ${{ inputs.candidate == 'test' && 'Draft test only — re-sign published v0.8.0' ||
+          format('Approve and sign SyncGuard {0}', needs.verify.outputs.version) }}
     needs: verify
     if: >-
       needs.verify.outputs.digest != '' &&
@@ -75,13 +89,23 @@ jobs:
       signature: ${{ steps.rsa.outputs.signature }}
     steps:
       # No checkout, actions, build tools, caches or artifacts on this runner.
-      - name: Recheck the public reservation after waiting for approval
+      - name: Recheck the public reference after approval
         env:
           CANDIDATE: ${{ needs.verify.outputs.candidate }}
           VERSION: ${{ needs.verify.outputs.version }}
+          BODY_SHA256: ${{ needs.verify.outputs.digest }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "${RELEASE_MODE:-release}" == test ]]; then
+            # This mode can only reproduce a signature that is already public.
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$VERSION" == 0.8.0 ]]
+            [[ "$CANDIDATE" == d95846b89b607ae353d45f80b7d4647d14c2bf69 ]]
+            [[ "$BODY_SHA256" == fe5640ece1612ae1751f03926bc4eed3643296ccbc32c84eed60663610a880a2 ]]
+            tag="$(git ls-remote https://github.com/nikita-voronoy/syncguard-wh40krt.git 'refs/tags/v0.8.0^{}')"
+            [[ "$tag" == "$CANDIDATE"$'\t''refs/tags/v0.8.0^{}' ]]
+            exit 0
+          fi
           refs="$(git ls-remote --refs https://github.com/nikita-voronoy/syncguard-wh40krt.git \
             "refs/heads/rc/$VERSION" "refs/heads/rc/abandoned-$VERSION" "refs/tags/v$VERSION")"
           [[ "$refs" == "$CANDIDATE"$'\t'"refs/heads/rc/$VERSION" ]]
@@ -114,6 +138,7 @@ jobs:
               print("signature=" + base64.b64encode(result.stdout).decode("ascii"), file=output)
 
   publish:
+    name: ${{ inputs.candidate == 'test' && 'Check and delete temporary draft' || 'Publish release' }}
     needs: [verify, sign]
     if: >-
       github.ref == 'refs/heads/main' &&
@@ -132,7 +157,16 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
+      - name: Verify the signature, build installers and test a temporary draft
+        if: env.RELEASE_MODE == 'test'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_CANDIDATE: ${{ needs.verify.outputs.candidate }}
+          BODY_SHA256: ${{ needs.verify.outputs.digest }}
+          SIGNATURE: ${{ needs.sign.outputs.signature }}
+        run: python3 -I tools/rehearse_release.py draft
       - name: Verify with the client key, build installers and publish the draft
+        if: env.RELEASE_MODE == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           APPROVED_CANDIDATE: ${{ needs.verify.outputs.candidate }}
