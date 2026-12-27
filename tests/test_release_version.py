@@ -50,6 +50,26 @@ class ReleaseVersionTests(unittest.TestCase):
         current = "## 0.7.1 - edited\n\n- Corrected\n\n## 0.7.0\n"
         self.assertEqual(release_version.missing_release_sections(current, previous), ["## 0.8.0 - yesterday\n\n- New"])
 
+    def test_install_and_update_notes_depend_on_the_running_version(self):
+        for version in ("0.8.2", "0.8.10", "0.10.0", "1.0.0"):
+            with self.subTest(version=version):
+                notes = release_version.release_notes(version, [])
+                install, updates = notes.split("## Updates\n\n")
+                self.assertIn("**every player**", install)
+                self.assertIn("Close the game for the first install", install)
+                self.assertIn(f"`SyncGuard-{version}-Setup.exe`", install)
+                self.assertIn(f"`SyncGuard-{version}.zip`", install)
+                self.assertIn("`install.bat`", install)
+                self.assertIn("`sh install.sh`", install)
+                self.assertIn("**0.6.3 or later** is already running", updates)
+                self.assertIn("**Setup or the install script** while the game is open", updates)
+                self.assertIn("in the lobby or outside an active co-op session", updates)
+                self.assertIn("Ctrl+F10 → SyncGuard → Updates", updates)
+                self.assertIn("**0.8.0 or 0.8.1**, quit the game normally", updates)
+                self.assertIn("**0.8.2 or later**, SyncGuard uses hot reload for signed upgrades when safe", updates)
+                self.assertIn("If hot reload is off or unavailable", updates)
+                self.assertIn("Rollbacks and backup restores always wait for exit", updates)
+
 
 class DetachedReleaseTests(unittest.TestCase):
     def setUp(self):
@@ -115,6 +135,8 @@ class DetachedReleaseTests(unittest.TestCase):
         notes = self.git("show", "v0.8.1:docs/releases/0.8.1.md")
         self.assertIn("second change", notes)
         self.assertNotIn("first feature", notes)
+        self.assertIn("2. Close the game and install the mod.", notes)
+        self.assertNotIn("## Updates", notes)
         history = self.git("show", "v0.8.1:CHANGELOG.md")
         self.assertLess(history.index("## 0.8.1"), history.index("## 0.8.0"))
         self.assertEqual(history.count("first feature"), 1)

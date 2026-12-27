@@ -52,6 +52,15 @@ namespace SyncGuard.Core
         /// <summary>The mod manager allows this mod to be reloaded.</summary>
         public static bool Available { get; private set; }
 
+        public static bool Enabled => Available && !_failed && Main.Settings.HotReload;
+
+        private static bool Busy => SessionEnd.Busy || Rejoin.Reconnecting || SaveTransfer.Busy
+            || SharedSave.Busy || CauseFinder.Busy || Collector.Busy;
+
+        // A lobby has no negotiated simulation yet. A live party must keep its current patches.
+        public static bool Ready => !Busy && !Recorder.Loading
+            && (!GameApi.InRoom || GameApi.NetState == NetGame.State.InLobby);
+
         public static void Init(UnityModManager.ModEntry entry)
         {
             _entry = entry;
@@ -78,7 +87,7 @@ namespace SyncGuard.Core
         /// </summary>
         public static bool Check()
         {
-            if (!Available || _failed || !Main.Settings.HotReload)
+            if (!Enabled)
             {
                 return false;
             }
@@ -115,18 +124,11 @@ namespace SyncGuard.Core
 
                 // Leaving the room is how a waiting version gets its turn, and it is also the moment the
                 // session's evidence is put away: that comes first, along with any background save/report work.
-                if (SessionEnd.Busy || Rejoin.Reconnecting || SaveTransfer.Busy || SharedSave.Busy || CauseFinder.Busy || Collector.Busy)
+                if (!Ready)
                 {
-                    return false;
-                }
-
-                string to = Main.ReadInfoVersion(_entry!.Path) ?? "?";
-                // In the lobby nothing has been agreed yet: the fixes of a session are set when its save
-                // starts loading. From then until the session is over the running version stays.
-                if (Recorder.Loading || (GameApi.InRoom && GameApi.NetState != NetGame.State.InLobby))
-                {
-                    if (!_waitingNoted)
+                    if (!_waitingNoted && !Busy)
                     {
+                        string to = Main.ReadInfoVersion(_entry!.Path) ?? "?";
                         _waitingNoted = true;
                         Log.Info("A new version of the mod is on disk (" + Main.Version + " -> " + to
                             + "). It will be loaded, without restarting the game, as soon as the co-op session is over.");
@@ -136,17 +138,7 @@ namespace SyncGuard.Core
                     return false;
                 }
 
-                Log.Info("A new version of the mod is on disk (" + Main.Version + " -> " + to + "): loading it without restarting the game.");
-                Main.ReloadedFrom = Main.Version;
-                _reload!.Invoke(_entry, null);
-
-                // From here on this is the replaced version: stopped, and about to be forgotten.
-                if (!_entry.Active)
-                {
-                    Log.Error("The new version did not start. SyncGuard is off until the game is restarted; the mod manager's log says why.");
-                }
-
-                return true;
+                return ReloadInstalled(Main.ReadInfoVersion(_entry!.Path) ?? "?");
             }
             catch (Exception e)
             {
@@ -154,6 +146,35 @@ namespace SyncGuard.Core
                 Log.Error("Loading the new version failed; restart the game to load it", e);
                 return false;
             }
+        }
+
+        // Both callers have checked Ready on the game thread. An install we just committed
+        // can skip the two file polls, even on filesystems with coarse timestamps.
+        internal static bool ReloadInstalled(string version)
+        {
+            try
+            {
+                Log.Info("A new version of the mod is on disk (" + Main.Version + " -> " + version + "): loading it without restarting the game.");
+                var entry = _entry!;
+                Assembly previous = entry.Assembly;
+                Main.ReloadedFrom = Main.Version;
+                _reload!.Invoke(entry, null);
+                if (entry.Active && !ReferenceEquals(entry.Assembly, previous))
+                {
+                    return true;
+                }
+
+                Log.Warn("The mod manager did not start the new version. Restart the game to load it.");
+            }
+            catch (Exception e)
+            {
+                Log.Error("Loading the new version failed; restart the game to load it", e);
+            }
+
+            _failed = true;
+            Main.ReloadedFrom = null;
+            Notice(L10n.Current.Format("Updates.Restart", version));
+            return true; // The old instance may already be unloaded. End this frame here.
         }
 
         /// <summary>One line on the screen. The mod is otherwise silent; this is the one thing worth telling a player who just installed an update.</summary>

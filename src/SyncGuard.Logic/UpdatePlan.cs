@@ -5,7 +5,7 @@ using SyncGuard.Setup;
 
 namespace SyncGuard.Logic
 {
-    /// <summary>Nothing on disk changes until a verified, still authorized plan is applied at normal exit.</summary>
+    /// <summary>Nothing on disk changes until a verified, still authorized plan is applied.</summary>
     public sealed class UpdatePlan
     {
         private readonly string _from;

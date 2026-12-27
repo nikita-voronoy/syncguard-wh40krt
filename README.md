@@ -27,15 +27,19 @@ Ready-to-install builds are published on the **[Releases](https://github.com/nik
 - `SyncGuard.update` — signed package for automatic GitHub updates and lobby transfers. The installer and ZIP also work without it.
 - `SHA256SUMS.txt` — release checksums.
 
-Install SyncGuard **for every player in the co-op session** and restart the game. In `GameLogFull.txt`, look for `SyncGuard <version> on game <build>` followed by the list of available fixes.
+Install SyncGuard **for every player in the co-op session**. For the first install, close the game, install the mod and launch the game normally. In `GameLogFull.txt`, look for `SyncGuard <version> on game <build>` followed by the list of available fixes.
+
+If SyncGuard 0.6.3 or later is already running, you can use the installer or ZIP without closing the game. With `HotReload` enabled, the mod can reload in the lobby. During co-op it waits for the session and any transfers to finish. If hot reload is off, restart the game after updating.
 
 More: [Build, install, tests](#build-install-tests), [Transfer the mod to another player](#transfer-the-mod-to-another-player).
 
 ## GitHub updates and rollback
 
-Open **Ctrl+F10 → SyncGuard → Updates** outside a co-op room. Starting with 0.8.0, SyncGuard checks the latest stable GitHub release once at startup by default. You can turn that check off. The updater sends no reports, saves or account IDs. No GitHub login is needed.
+Install updates from **Ctrl+F10 → SyncGuard → Updates** only outside a co-op room. Since 0.8.0, SyncGuard checks GitHub for the latest stable release at startup by default. You can turn this off. No login is needed. The updater sends no reports, saves or account IDs.
 
-- **Install new signed stable releases on exit** is opt-in. A verified download waits in memory until you quit normally. You can cancel before quitting. A crash or forced exit discards the download. Restart to run the new version.
+- **If you’re running 0.8.0 or 0.8.1**, wait for the 0.8.2 download to finish, quit through the game menu and relaunch.
+- **If you’re running 0.8.2 or later**, choose **Install** or enable **Automatically install new signed stable releases**. Both use hot reload for newer signed versions as soon as it’s safe.
+- **If hot reload is unavailable or disabled**, quit through the game menu to apply the update. Rollbacks and backup restores also apply on normal exit. Relaunch to use the installed version.
 - **Choose version…** opens release history. Review the notes and confirm your choice. A rollback locks the version and turns off accepting updates from players. To resume, clear the lock and re-enable peer updates if wanted. Versions before 0.8.0 need a manual upgrade.
 - **Restore local backup** restores the previous files and settings, even offline. If the game cannot start, close it and run the 0.8.0 or newer installer with `/restore` on Windows or run `sh install.sh restore` from the unpacked ZIP on Linux / Steam Deck. This requires a backup in `SyncGuard/PreviousVersion`.
 
@@ -226,7 +230,7 @@ Requires .NET SDK 10 and an installed copy of the game. The mod compiles against
 dotnet build src/SyncGuard -c Release
 ```
 
-The built mod is in `dist/SyncGuard`. Ordinary builds always omit `SyncGuard.update` and remove any leftover copy from this folder. To install, copy the folder into the game's `UnityModManager` directory while the game is closed, or run the following command.
+The built mod is in `dist/SyncGuard`. Ordinary builds always omit `SyncGuard.update` and remove any leftover copy from this folder. Copy the folder into the game's `UnityModManager` directory or run the following command.
 
 ```bash
 dotnet build src/SyncGuard -c Release -t:Deploy

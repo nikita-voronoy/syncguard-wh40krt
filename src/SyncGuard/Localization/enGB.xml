@@ -30,7 +30,7 @@
   <text key="Menu.AcceptUpdates">Accept signed updates from other players</text>
   <text key="Updates.Current">Installed   SyncGuard {0}</text>
   <text key="Updates.AutoCheck">Check GitHub for updates at startup</text>
-  <text key="Updates.AutoInstall">Install new signed stable releases on exit</text>
+  <text key="Updates.AutoInstall">Automatically install new signed stable releases</text>
   <text key="Updates.Lock">Lock version and pause automatic updates from GitHub and players</text>
   <text key="Updates.Check">Check now</text>
   <text key="Updates.Choose">Choose version…</text>
@@ -46,9 +46,14 @@
   <text key="Updates.Restore">Restore local backup ({0})</text>
   <text key="Updates.Available">SyncGuard {0} is available. Open Updates in the mod settings.</text>
   <text key="Updates.Pending">SyncGuard {0} is ready. Quit the game normally to install it for the next launch.</text>
+  <text key="Updates.PendingReload">SyncGuard {0} is ready. It will reload without restarting the game once pending work and any active co-op session finish.</text>
+  <text key="Updates.Restart">SyncGuard {0} is installed. Hot reload failed. Restart the game to load it.</text>
+  <text key="Updates.Skipped">The installed version or update preferences changed. Check for updates again.</text>
+  <text key="Updates.InstallFailed">Could not install the SyncGuard update. See the game log for details.</text>
   <text key="Updates.PinNotice">This pins the version and disables updates from players. Older builds may need a manual reinstall to upgrade again.</text>
   <text key="Updates.Cancel">Cancel</text>
   <text key="Updates.Confirm">Download SyncGuard {0} and install it when you quit the game?</text>
+  <text key="Updates.ConfirmReload">Download SyncGuard {0} and reload the mod without restarting the game? If a co-op session is active, the mod will wait for it to end.</text>
   <text key="Updates.ConfirmRestore">Restore SyncGuard {0} and its saved settings when you quit? This replaces your current settings.</text>
   <text key="Updates.Apply">Confirm</text>
   <text key="Updates.Limited">GitHub rate limit. Try again later.</text>
@@ -92,7 +97,7 @@
   <text key="Menu.SpaceBattleCoop">In co-op everyone must enable this option. Only the host chooses.</text>
   <text key="Menu.RequiresFixes">Requires gameplay fixes.</text>
   <text key="Menu.LogPrivacy">Logs can include player names and local file paths.</text>
-  <text key="Menu.UpdatesRequireReload">Only updates from other players require hot reload.</text>
+  <text key="Menu.UpdatesRequireReload">Without hot reload, GitHub updates install on exit and updates from other players are unavailable. Rollbacks and restores always take effect on exit.</text>
   <text key="Menu.SaveFailed">Settings could not be saved. Check the game log.</text>
   <text key="Menu.SharedFixes">Shared fixes require support from everyone in the session.</text>
   <text key="Menu.LocalFixes">Local fixes</text>

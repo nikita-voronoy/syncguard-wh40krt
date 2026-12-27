@@ -30,8 +30,7 @@ namespace SyncGuard.Net
     {
         private const float MinSecondsBetweenInstalls = 10f;
 
-        public static bool CanReceive => Main.Settings.AcceptUpdates && Main.Settings.HotReload
-            && HotReload.Available && GitHubUpdates.AllowPeers;
+        public static bool CanReceive => Main.Settings.AcceptUpdates && HotReload.Enabled && GitHubUpdates.AllowPeers;
 
         private static readonly RsaPublicKey Key = RsaPublicKey.FromBase64(UpdateKey.Modulus, UpdateKey.Exponent);
         private static readonly FileAssembler Incoming = new FileAssembler(UpdatePackage.MaxBytes);

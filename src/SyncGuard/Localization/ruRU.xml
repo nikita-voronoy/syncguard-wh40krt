@@ -30,7 +30,7 @@
   <text key="Menu.AcceptUpdates">Принимать подписанные обновления от игроков</text>
   <text key="Updates.Current">Установлено   SyncGuard {0}</text>
   <text key="Updates.AutoCheck">Проверять обновления на GitHub при запуске</text>
-  <text key="Updates.AutoInstall">Устанавливать новые подписанные стабильные версии при выходе</text>
+  <text key="Updates.AutoInstall">Устанавливать новые подписанные стабильные версии автоматически</text>
   <text key="Updates.Lock">Закрепить версию и приостановить автообновления с GitHub и от игроков</text>
   <text key="Updates.Check">Проверить сейчас</text>
   <text key="Updates.Choose">Выбрать версию…</text>
@@ -46,9 +46,14 @@
   <text key="Updates.Restore">Вернуть резервную копию ({0})</text>
   <text key="Updates.Available">Доступен SyncGuard {0}. Откройте «Обновления» в настройках мода.</text>
   <text key="Updates.Pending">SyncGuard {0} готов к установке. Выйдите из игры через меню. Новая версия заработает при следующем запуске.</text>
+  <text key="Updates.PendingReload">SyncGuard {0} готов. Мод обновится без перезапуска игры после завершения текущих операций и активной кооперативной партии.</text>
+  <text key="Updates.Restart">SyncGuard {0} установлен. Горячая перезагрузка не удалась. Перезапустите игру.</text>
+  <text key="Updates.Skipped">Версия на диске или настройки обновления изменились. Проверьте обновления ещё раз.</text>
+  <text key="Updates.InstallFailed">Не удалось установить обновление SyncGuard. Подробности в журнале игры.</text>
   <text key="Updates.PinNotice">Версия закрепится, приём обновлений от игроков отключится. На старых сборках для возврата может понадобиться ручная установка.</text>
   <text key="Updates.Cancel">Отменить</text>
   <text key="Updates.Confirm">Скачать SyncGuard {0} и установить при выходе из игры?</text>
+  <text key="Updates.ConfirmReload">Скачать SyncGuard {0} и перезагрузить мод без выхода из игры? Во время кооперативной партии мод дождётся её завершения.</text>
   <text key="Updates.ConfirmRestore">Восстановить SyncGuard {0} при выходе из игры? Текущие настройки заменятся настройками из копии.</text>
   <text key="Updates.Apply">Подтвердить</text>
   <text key="Updates.Limited">GitHub ограничил частоту запросов. Повторите позже.</text>
@@ -92,7 +97,7 @@
   <text key="Menu.SpaceBattleCoop">В кооперативе опцию должны включить все игроки. Выбор делает только хост.</text>
   <text key="Menu.RequiresFixes">Требуется включить исправления игровой логики.</text>
   <text key="Menu.LogPrivacy">В логах могут встречаться имена игроков и локальные пути.</text>
-  <text key="Menu.UpdatesRequireReload">Горячая перезагрузка нужна только для обновлений от игроков.</text>
+  <text key="Menu.UpdatesRequireReload">Без горячей перезагрузки обновления с GitHub устанавливаются при выходе из игры, а обновления от игроков недоступны. Откат и восстановление всегда выполняются при выходе.</text>
   <text key="Menu.SaveFailed">Не удалось сохранить настройки. Проверьте журнал игры.</text>
   <text key="Menu.SharedFixes">Общие исправления требуют поддержки у всех игроков.</text>
   <text key="Menu.LocalFixes">Локальные исправления</text>

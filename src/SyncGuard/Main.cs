@@ -194,7 +194,10 @@ namespace SyncGuard
                 _lastPoll = now;
                 long pollStarted = Stopwatch.GetTimestamp();
                 SessionWatcher.Poll();
-                GitHubUpdates.Poll();
+                if (GitHubUpdates.Poll())
+                {
+                    return; // UMM has replaced this instance.
+                }
                 Perf.Poll(Stopwatch.GetTimestamp() - pollStarted);
             }
             catch (Exception e)
