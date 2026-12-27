@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-27",
+  "previous": "0.8.1",
+  "sha256": {
+    "Info.json": "51b6d2e52b55a97abdac52c53c257a92a7702fecfc0a7f9b9d1b2ca77d8df4c2",
+    "SyncGuard.dll": "2fa6789c64bea83f405384b400a0e2c12915c49efbe8f24f91a07e62b6d47146",
+    "SyncGuard.pdb": "60e69d7dcfd7c8d1a2e610aa2c87d474387d4dbfd9e8b324312fb0f2c84600b4"
+  },
+  "source": "0aeb46bfc88e83a5632284292ecbfde3823a3135",
+  "version": "0.8.2"
+}
