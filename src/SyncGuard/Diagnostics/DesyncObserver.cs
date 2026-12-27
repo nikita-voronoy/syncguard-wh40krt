@@ -283,6 +283,7 @@ namespace SyncGuard.Diagnostics
                     + ", room " + meta.RoomId + ", players " + meta.PlayersCount + ", area " + GameApi.AreaText,
             };
             DescribeHashes(lines);
+            DescribeTravel(lines, ref state);
 
             LocalDigest digest = StateDigest.Build(tick, ref state);
             lines.Add("State digest: " + digest.Table.Count + " pieces hashed separately.");
@@ -364,7 +365,34 @@ namespace SyncGuard.Diagnostics
             return GameApi.IsHost ? "host" : "client";
         }
 
-        // Which hash each player reported, and which slice of the state the mismatching hash covers.
+        // The area alone does not distinguish a ship's bridge from its cabin. Keep this in
+        // the short report too, so the first warning is useful even without a state dump.
+        private static void DescribeTravel(List<string> lines, ref HashableState state)
+        {
+            try
+            {
+                if (state.signalService != null)
+                {
+                    lines.Add("  Last registered signal: " + state.signalService.SignalKeyCounter
+                        + ", pending: " + string.Join(", ", state.signalService.Signals));
+                }
+
+                var unit = state.player?.MainCharacterEntity;
+                if (unit != null)
+                {
+                    var p = unit.Position;
+                    lines.Add(string.Format(CultureInfo.InvariantCulture,
+                        "  Area part: {0}, main character position: ({1:R}, {2:R}, {3:R})",
+                        Game.Instance.CurrentlyLoadedAreaPart?.name, p.x, p.y, p.z));
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Debug("Travel details unavailable: " + e.Message);
+            }
+        }
+
+        // The local hash history cannot establish which tick a loading peer last hashed.
         private static void DescribeHashes(List<string> lines)
         {
             try
@@ -395,7 +423,7 @@ namespace SyncGuard.Diagnostics
 
                 if (localHash.HasValue && History.TryResolveSlice(localHash.Value, Scratch, out HashSlice slice, out int hashTick))
                 {
-                    string line = "  These hashes cover tick " + hashTick + ": state slice '" + slice + "'";
+                    string line = "  Latest local hash match at tick " + hashTick + ": state slice '" + slice + "'";
                     if (slice == HashSlice.SceneEntities || slice == HashSlice.AreaPersistent)
                     {
                         line += ", entity chunk " + (HashSchedule.EntityChunkOf(hashTick) + 1) + " of " + HashSchedule.EntityChunkCount;
@@ -405,7 +433,7 @@ namespace SyncGuard.Diagnostics
                 }
                 else
                 {
-                    lines.Add("  The slice of state these hashes cover could not be determined.");
+                    lines.Add("  The local state slice could not be determined.");
                 }
             }
             catch (Exception e)

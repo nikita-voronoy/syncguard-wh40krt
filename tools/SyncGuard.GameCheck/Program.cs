@@ -36,6 +36,7 @@ internal static partial class Program
         AnimationExit(mod);
         VirtualPosition(mod);
         AreaTransition(mod);
+        HostAreaLoad(mod);
         EntityReveal(mod);
         LoadAgreement(mod);
         SettingsMenu(mod);

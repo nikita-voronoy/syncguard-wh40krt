@@ -75,6 +75,7 @@
   <text key="Menu.FixAreaEffectPattern">Зоны действия и укрытия</text>
   <text key="Menu.FixBundleRace">Загрузка моделей</text>
   <text key="Menu.FixRespec">Переобучение персонажей</text>
+  <text key="Menu.FixHostAreaLoad">Синхронизировать переходы из окна мода у хоста</text>
   <text key="Menu.FixPreviewLeak">Изоляция предпросмотра</text>
   <text key="Menu.FixHitPolicy">Стандартные броски на попадание</text>
   <text key="Menu.FixStatOverride">Стандартный расчёт характеристик</text>

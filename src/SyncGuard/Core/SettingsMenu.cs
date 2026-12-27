@@ -224,6 +224,7 @@ namespace SyncGuard.Core
             GUILayout.Label(strings.Get("Menu.LocalFixes"));
             Toggle(ref s.FixBundleRace, strings.Get("Menu.FixBundleRace"));
             Toggle(ref s.FixRespec, strings.Get("Menu.FixRespec"));
+            Toggle(ref s.FixHostAreaLoad, strings.Get("Menu.FixHostAreaLoad"));
             Toggle(ref s.FixPreviewLeak, strings.Get("Menu.FixPreviewLeak"));
             Toggle(ref s.FixHitPolicy, strings.Get("Menu.FixHitPolicy"));
             Toggle(ref s.FixStatOverride, strings.Get("Menu.FixStatOverride"));

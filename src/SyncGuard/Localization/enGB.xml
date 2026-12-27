@@ -75,6 +75,7 @@
   <text key="Menu.FixAreaEffectPattern">Area effects and cover</text>
   <text key="Menu.FixBundleRace">Model loading</text>
   <text key="Menu.FixRespec">Character retraining</text>
+  <text key="Menu.FixHostAreaLoad">Synchronize area changes from the host’s mod window</text>
   <text key="Menu.FixPreviewLeak">Preview isolation</text>
   <text key="Menu.FixHitPolicy">Restore standard hit rolls</text>
   <text key="Menu.FixStatOverride">Restore standard stat calculation</text>

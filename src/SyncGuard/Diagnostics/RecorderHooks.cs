@@ -646,6 +646,11 @@ namespace SyncGuard.Diagnostics
                 Kingmaker.GameCommands.Contexts.GameCommandPlayer? context = ContextData<Kingmaker.GameCommands.Contexts.GameCommandPlayer>.Current;
                 bool everyone = context != null ? !context.Player.IsEmpty : __instance.IsSynchronized;
                 string name = TypeName(__instance.GetType());
+                if (__instance is SignalGameCommand signal)
+                {
+                    name += " key=" + signal.Key.ToString(CultureInfo.InvariantCulture);
+                }
+
                 Recorder.Add(
                     everyone ? TraceKind.Command : TraceKind.Note,
                     everyone ? name : "command of this machine only: " + name,
