@@ -54,7 +54,8 @@ class VortexPackageTest(unittest.TestCase):
             data = build("review", True)
             self.assertEqual(data, build("approved", False))
             inspect.assert_called_once_with(self.tmp / "review", self.version, self.head)
-        self.assertEqual(nexus.archive(self.repo, self.version), data)
+        epoch = int(rc.git("show", "-s", "--format=%ct", candidate))
+        self.assertEqual(nexus.archive(self.repo, self.version, epoch), data)
         with zipfile.ZipFile(io.BytesIO(data)) as package:
             self.assertIsNone(package.testzip())
             files = list(map(PureWindowsPath, package.namelist()))
@@ -67,6 +68,19 @@ class VortexPackageTest(unittest.TestCase):
             self.assertEqual(paths, expected)
             for f in files:
                 self.assertEqual(package.read(f.as_posix()), (self.mod / f.name).read_bytes())
+
+    def test_equal_size_upgrade_still_changes_the_hot_reload_timestamp(self):
+        def signature(epoch):
+            data = nexus.archive(self.repo, self.version, epoch)
+            with zipfile.ZipFile(io.BytesIO(data)) as package:
+                dll = package.getinfo("SyncGuard/SyncGuard.dll")
+                return dll.file_size, dll.date_time
+
+        old = signature(1798404000)
+        (self.mod / "SyncGuard.dll").write_bytes(b"X" * old[0])
+        new = signature(1798404060)
+        self.assertEqual(old[0], new[0])
+        self.assertNotEqual(old[1], new[1])
 
     def test_reject_changed_payload_unreviewed_parent_and_extra_release_files(self):
         for name, data, reason in (("SyncGuard.dll", b"other", "Changed Nexus"),

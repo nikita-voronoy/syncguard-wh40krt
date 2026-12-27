@@ -1,6 +1,7 @@
 """Package the UMM plugin for Vortex. Only the protected Nexus action can upload it."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -18,7 +19,7 @@ import release_candidate as rc
 from release_candidate import require, sha256
 
 
-def archive(folder, version):
+def archive(folder, version, timestamp=None):
     """The Rogue Trader extension deploys the first DLL's directory under its assembly name."""
     rc.number(version)
     mod = folder / rc.NEXUS_DIST
@@ -28,10 +29,15 @@ def archive(folder, version):
             and info["AssemblyName"] == "SyncGuard.dll" and info["EntryMethod"] == "SyncGuard.Main.Load"
             and info["Version"] == version, "Wrong edition or version for Vortex")
     data = io.BytesIO()
-    # Fixed order, timestamps and stored entries give identical bytes on both runners.
+    # HotReload compares DLL size and mtime. A constant ZIP epoch would hide
+    # same-size upgrades when a manager preserves the extracted timestamp.
+    if timestamp is None:
+        timestamp = int(os.environ.get("SOURCE_DATE_EPOCH", (mod / "SyncGuard.dll").stat().st_mtime))
+    stamp = datetime.fromtimestamp(timestamp, timezone.utc).timetuple()[:6]
+    # The reservation timestamp, file order and stored entries are identical on both runners.
     with zipfile.ZipFile(data, "w") as out:
         for name in rc.FILES:
-            entry = zipfile.ZipInfo("SyncGuard/" + name)
+            entry = zipfile.ZipInfo("SyncGuard/" + name, stamp)
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16
             out.writestr(entry, (mod / name).read_bytes())
@@ -107,7 +113,7 @@ def published_zip(folder, head, version, candidate, *, inspect):
         (mod / name).write_bytes(data)
     if inspect:
         verify(folder, version, source)
-    return archive(folder, version)
+    return archive(folder, version, int(rc.git("show", "-s", "--format=%ct", candidate)))
 
 
 def review(env, values):
