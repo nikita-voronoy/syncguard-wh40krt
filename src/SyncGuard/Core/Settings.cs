@@ -63,6 +63,9 @@ namespace SyncGuard.Core
         /// <summary>Repair of this machine only: a talent reset started from another mod's window is sent to all players.</summary>
         public bool FixRespec = true;
 
+        /// <summary>Send direct area loads from the host's mod window through the game's synchronized command.</summary>
+        public bool FixHostAreaLoad = true;
+
         /// <summary>Repair of this machine only: copies of characters made by the interface cannot act on the real game.</summary>
         public bool FixPreviewLeak = true;
 

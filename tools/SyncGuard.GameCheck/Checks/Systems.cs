@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
 using Kingmaker.Blueprints;
+using Kingmaker.Blueprints.Area;
 using Kingmaker.ElementsSystem.ContextData;
 using Kingmaker.RuleSystem.Rules;
 using Kingmaker.UnitLogic;
@@ -304,6 +305,36 @@ internal static partial class Program
         }
     }
 
+    private static void CheckAreaScanBounds(Type fix, FieldInfo cachedPtr)
+    {
+        // The embedded Mono has no Unity scene or physics engine. Use the game's bounds objects,
+        // with the cabin outside the bridge's physics region as in a multi-part ship area.
+        BlueprintAreaPart Part(float x)
+        {
+            var part = (BlueprintAreaPart)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(BlueprintAreaPart));
+            part.Bounds = (AreaPartBounds)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(AreaPartBounds));
+            cachedPtr.SetValue(part.Bounds, new IntPtr(1));
+            part.Bounds.DefaultBounds = new UnityEngine.Bounds(
+                new UnityEngine.Vector3(x, 0, 0), new UnityEngine.Vector3(60, 20, 60));
+            return part;
+        }
+
+        MethodInfo scan = fix.GetMethod("ScanBounds", BindingFlags.NonPublic | BindingFlags.Static);
+        UnityEngine.Bounds? Region(params BlueprintAreaPart[] parts) =>
+            (UnityEngine.Bounds?)scan.Invoke(null, new object[] { parts });
+
+        BlueprintAreaPart bridge = Part(0);
+        BlueprintAreaPart cabin = Part(135);
+        BlueprintAreaPart destroyed = Part(500);
+        cachedPtr.SetValue(destroyed.Bounds, IntPtr.Zero);
+        Expect(!Region(null, destroyed).HasValue, "missing and unloaded parts supply no physics region");
+        Expect(Region(cabin).Value.Equals(cabin.Bounds.MaxBounds), "a lone offset part does not expand to world zero");
+        UnityEngine.Bounds combined = Region(bridge, cabin, destroyed).Value;
+        Expect(combined.min.x == -30 && combined.max.x == 165 && combined.min.z == -30 && combined.max.z == 30,
+            "the scan covers the bridge and cabin floor (143.78, 0, -14.21) before the first part switch");
+        Expect(Region(cabin, null, bridge).Value.Equals(combined), "entering through the cabin covers the same two parts");
+    }
+
     private static void AreaEffectPattern(Assembly mod)
     {
         Console.WriteLine("sim.area-effect-pattern");
@@ -313,6 +344,7 @@ internal static partial class Program
             "installs on SceneLoader.ScanNavMesh, GraphUpdateRouter.OnEnable, CustomGridGraph.UpdateAreaInit, DestructibleEntityView.ChangeStage, AreaEffectsController.Tick, AreaEffectEntity.UpdateViewAndUnits and AreaEffectView.UpdatePatternIfNecessary");
 
         FieldInfo cachedPtrField = typeof(UnityEngine.Object).GetField("m_CachedPtr", any);
+        CheckAreaScanBounds(fix, cachedPtrField);
         Type devType = typeof(Kingmaker.View.Mechanics.Entities.DestructibleEntityView);
         var dev = (Kingmaker.View.Mechanics.Entities.DestructibleEntityView)
             System.Runtime.Serialization.FormatterServices.GetUninitializedObject(devType);

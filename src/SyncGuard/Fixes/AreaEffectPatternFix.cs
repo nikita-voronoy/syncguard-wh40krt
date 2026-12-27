@@ -26,8 +26,8 @@ namespace SyncGuard.Fixes
     /// <see cref="GridNavmeshModifier"/>s. Five timing and stale-cache defects make peers disagree on
     /// <see cref="ScriptZonePattern"/> and <c>AreaEffectEntity.m_UnitsInside</c>:
     ///
-    ///   1. <see cref="SceneLoader.ScanNavMesh"/> runs before <c>MatchLightAndAudioScenesCoroutine</c> updates
-    ///      <see cref="Physics.RebuildBroadphaseRegions"/> for the incoming area's bounds;
+    ///   1. <see cref="SceneLoader.ScanNavMesh"/> scans the entire area before lighting sets the physics
+    ///      bounds for the visible part. The scan needs the floors of all parts, including later destinations;
     ///   2. <see cref="GraphUpdateRouter"/> queues updates in <c>ScheduledGuos</c>/<c>Disabled</c> until a
     ///      render <c>Update()</c>, and reads reactivated <see cref="GridNavmeshModifier"/> colliders without
     ///      toggling colliders or calling <see cref="Physics.SyncTransforms"/>;
@@ -42,7 +42,7 @@ namespace SyncGuard.Fixes
     /// </summary>
     internal static class AreaEffectPatternFix
     {
-        public const string Id = "sim.area-effect-pattern/2";
+        public const string Id = "sim.area-effect-pattern/3";
 
         private sealed class EpochBox
         {
@@ -70,7 +70,6 @@ namespace SyncGuard.Fixes
         private static AccessTools.FieldRef<DestructibleEntityView, int>? _pendingVisualSwapsRef;
         private static FieldInfo? _pendingNavmeshStageField;
         private static MethodInfo? _applyNavmeshModifierMethod;
-        private static MethodInfo? _matchStaticSceneActiveStatusMethod;
         private static AccessTools.FieldRef<AreaEffectView, int>? _lastAppliedPatternRadiusRef;
         private static AccessTools.FieldRef<AreaEffectEntity, bool>? _forceUpdateRef;
         private static AccessTools.FieldRef<AreaEffectEntity, bool>? _onUnitRef;
@@ -110,10 +109,6 @@ namespace SyncGuard.Fixes
 
             _pendingNavmeshStageField = AccessTools.DeclaredField(typeof(DestructibleEntityView), "m_PendingNavmeshStage");
             _applyNavmeshModifierMethod = AccessTools.DeclaredMethod(typeof(DestructibleEntityView), "ApplyNavmeshModifier");
-            _matchStaticSceneActiveStatusMethod = AccessTools.DeclaredMethod(
-                typeof(SceneLoader),
-                "MatchStaticSceneActiveStatus",
-                new[] { typeof(BlueprintAreaPart) });
 
             _lastAppliedPatternRadiusRef = AccessTools.DeclaredField(typeof(AreaEffectView), "m_LastAppliedPatternRadius") != null
                 ? AccessTools.FieldRefAccess<AreaEffectView, int>("m_LastAppliedPatternRadius")
@@ -138,7 +133,6 @@ namespace SyncGuard.Fixes
                 || _pendingVisualSwapsRef == null
                 || _pendingNavmeshStageField == null
                 || _applyNavmeshModifierMethod == null
-                || _matchStaticSceneActiveStatusMethod == null
                 || _lastAppliedPatternRadiusRef == null
                 || _forceUpdateRef == null
                 || _onUnitRef == null
@@ -337,34 +331,43 @@ namespace SyncGuard.Fixes
                 return;
             }
 
-            BlueprintAreaPart? part = __instance?.CurrentlyLoadedAreaPart ?? (Game.HasInstance ? Game.Instance?.CurrentlyLoadedAreaPart : null);
-            if (__instance != null && part != null && _matchStaticSceneActiveStatusMethod != null)
+            // LoadAreaCoroutine has just enabled every static scene with MatchStaticSceneActiveStatus(null).
+            // Leave that selection alone. SwitchToAreaPartCoroutine reuses this grid without scanning again.
+            // Hiding the cabin during a bridge load can make CheckHeight miss its floor and return Y - 1000.
+            // The queued lighting pass restores the visible part's scenes and bounds after the scan.
+            BlueprintArea? area = __instance?.CurrentlyLoadedArea;
+            if (area != null && ScanBounds(area.PartsAndSelf) is Bounds bounds)
             {
-                // LoadAreaCoroutine calls MatchStaticSceneActiveStatus(null) just before scanning, enabling every
-                // part's static scene; MatchLightAndAudioScenesCoroutine runs concurrently and later calls it with
-                // the real part, disabling the other parts. If that lands in the middle of the frame-yielding scan,
-                // the machines can scan different collider sets and get different navmesh nodes. Apply the final
-                // part state first so the concurrent call is a no-op and the scan sees the same scene either way.
-                try
+                Physics.RebuildBroadphaseRegions(bounds, 10);
+            }
+
+            Physics.SyncTransforms();
+        }
+
+        private static Bounds? ScanBounds(IEnumerable<BlueprintAreaPart> parts)
+        {
+            Bounds combined = default;
+            bool found = false;
+            foreach (BlueprintAreaPart part in parts)
+            {
+                AreaPartBounds? bounds = part?.Bounds;
+                if (bounds is null || !IsUnityAlive(bounds))
                 {
-                    _matchStaticSceneActiveStatusMethod.Invoke(__instance, new object[] { part });
+                    continue;
                 }
-                catch (Exception e)
+
+                if (found)
                 {
-                    if (_logged < LoggedLimit)
-                    {
-                        _logged++;
-                        Log.Warn("[" + Id + "] could not pin static scene state before ScanNavMesh: " + e.GetType().Name + ": " + e.Message);
-                    }
+                    combined.Encapsulate(bounds.MaxBounds);
+                }
+                else
+                {
+                    combined = bounds.MaxBounds;
+                    found = true;
                 }
             }
 
-            AreaPartBounds? bounds = part?.Bounds;
-            if (bounds is not null && IsUnityAlive(bounds))
-            {
-                Physics.RebuildBroadphaseRegions(bounds.MaxBounds, 10);
-                Physics.SyncTransforms();
-            }
+            return found ? combined : null;
         }
 
         private static void BeforeRouterOnEnable(NavmeshClipper? clipper)

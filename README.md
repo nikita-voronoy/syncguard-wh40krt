@@ -114,7 +114,8 @@ The game synchronizes not only the world state but also its random number genera
 | `sim.virtual-pos/1` | UI hover holograms, cross-target path slices and decorative crowd actors leak into combat rules and grid blockers | Hovering, charge paths, crowd scenes |
 | `sync.area-transition/1` | Area transitions/elevators dispatch one synchronized command; cutscene anchors and sleeping units ignore local GPU fog | Area transitions, lifts, cutscenes |
 | `sim.entity-reveal/1` | `EntityVisibilityForPlayerController` sets shared `m_IsRevealed` from local GPU fog; now visibility uses synchronized cameras and party/ship range | Area load, containers and objects at visibility edges |
-| `sim.area-effect-pattern/2` | Area-effect patterns and navmesh: deterministic graph/collider flush, static scenes pinned before `ScanNavMesh`, pattern rebuild on graph changes | Areas with covers and destructibles |
+| `sim.area-effect-pattern/3` | The navigation scan covers all parts of the area, including the bridge and cabin. Cover and area effects update at a shared simulation step. | Multi-part areas, cover and area effects |
+| `sync.host-area-load/1` | Direct `Game.LoadArea` requests from a host mod window use the game’s synchronized command. Applies outside the game tick to calls without a callback. | Host travel to an area entry point |
 | `sim.pause-screen/1` | Pause is a shared command, but the game refuses to pause while a loading screen (only on the saving machine) is visible and never retries | Saving during cutscene/pause |
 | `sync.respec/2` | ToyBox respec runs locally and its "Respec from Level 0/15/35" changes the depth per machine; the mod runs the original game respec and negotiates depth | Talent reset |
 | `sync.ship-weapon/1` | The space-combat weapon-slot button switches to weapon 0 locally when the active ability is detached; now sent as a synchronized game command | Space combat ship selection |

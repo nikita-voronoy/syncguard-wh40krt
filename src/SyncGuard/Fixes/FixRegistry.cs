@@ -98,6 +98,8 @@ namespace SyncGuard.Fixes
                 BundleRaceFix.Install, () => Main.Settings.FixBundleRace, BundleRaceFix.SetActive, local: true),
             new Fix(RespecSyncFix.Id, "a talent reset started by another mod's window goes to all players as the game's respec command",
                 RespecSyncFix.Install, () => Main.Settings.FixRespec, RespecSyncFix.SetActive, local: true),
+            new Fix(HostAreaLoadFix.Id, "direct area loads from the host's mod window use the game's synchronized travel command",
+                HostAreaLoadFix.Install, () => Main.Settings.FixHostAreaLoad, HostAreaLoadFix.SetActive, local: true),
             new Fix(PreviewLeakFix.Id, "copies of characters that the interface makes for itself neither hear the game's global events nor act on the real game",
                 PreviewLeakFix.Install, () => Main.Settings.FixPreviewLeak, PreviewLeakFix.SetActive, local: true),
             new Fix(ShipWeaponSlotFix.Id, "the space-combat weapons panel no longer switches a weapon slot on one machine only",
