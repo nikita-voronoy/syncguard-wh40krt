@@ -4,6 +4,10 @@
   <text key="Menu.Tab.Coop">Co-op</text>
   <text key="Menu.Tab.Reports">Reports</text>
   <text key="Menu.Tab.Fixes">Fixes</text>
+  <text key="Menu.Tab.Reload">Reload</text>
+  <text key="Menu.ManualReload">Update SyncGuard through Vortex. Hot reload can load the new files after deployment. During co-op play it waits for the session to end.</text>
+  <text key="Menu.SharingHelp">Save sharing requires fast transfer. Lobby comparison exchanges lists of code mods with other players.</text>
+  <text key="Menu.SessionLogSharing">After a disconnect, report sharing can also send the session log when you rejoin the same host.</text>
   <text key="Menu.Tab.Updates">Updates</text>
   <text key="Menu.Fixes">Enable gameplay fixes</text>
   <text key="Menu.AskSkipSpaceCombat">Offer to skip space battles</text>

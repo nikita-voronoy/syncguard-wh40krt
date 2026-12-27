@@ -40,13 +40,17 @@ namespace SyncGuard
 
         internal static string Version { get; private set; } = "0.0.0";
 
+#if !NEXUS
         /// <summary>The mod's own folder.</summary>
         internal static string ModPath { get; private set; } = string.Empty;
+#endif
 
         public static bool Load(UnityModManager.ModEntry modEntry)
         {
             // The mod manager read Info.json when the game started; after a reload the file on disk is newer.
+#if !NEXUS
             ModPath = modEntry.Path;
+#endif
             Version = ReadInfoVersion(modEntry.Path) ?? modEntry.Info.Version ?? Version;
             modEntry.Info.Version = Version;
             RefreshGameModVersion(modEntry.Info.Id, Version);
@@ -119,10 +123,12 @@ namespace SyncGuard
                 // Patches go in now, at start-up, before the game compiles the code that calls the
                 // patched methods. They do nothing until a session activates a fix.
                 FixRegistry.InstallAll();
+#if !NEXUS
                 if (!SettingsMenu.ReadFailed)
                 {
                     GitHubUpdates.Start();
                 }
+#endif
                 if (Settings.Trace)
                 {
                     try
@@ -194,10 +200,12 @@ namespace SyncGuard
                 _lastPoll = now;
                 long pollStarted = Stopwatch.GetTimestamp();
                 SessionWatcher.Poll();
+#if !NEXUS
                 if (GitHubUpdates.Poll())
                 {
                     return; // UMM has replaced this instance.
                 }
+#endif
                 Perf.Poll(Stopwatch.GetTimestamp() - pollStarted);
             }
             catch (Exception e)
@@ -214,7 +222,9 @@ namespace SyncGuard
         {
             try
             {
+#if !NEXUS
                 GitHubUpdates.Stop();
+#endif
                 PeerRegistry.Withdraw();
                 Recorder.SetEnabled(false);
                 Recorder.Reset();
@@ -225,7 +235,9 @@ namespace SyncGuard
                 SaveTransfer.Uninstall();
                 SharedSave.Uninstall();
                 RoleMemory.Uninstall();
+#if !NEXUS
                 Updater.Reset();
+#endif
                 Rejoin.Reset();
                 TickResend.Reset();
                 ResyncDialog.Reset();

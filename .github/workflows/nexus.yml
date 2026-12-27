@@ -1,0 +1,112 @@
+name: Nexus Mods
+
+on:
+  # A release created by GITHUB_TOKEN does not trigger an on: release workflow.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Latest published version with a Nexus build (X.Y.Z)
+        required: true
+        type: string
+      upload:
+        description: Request owner approval for a Nexus upload
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: syncguard-nexus
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'nikita-voronoy/syncguard-wh40krt' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        startsWith(github.event.workflow_run.display_title, 'Release ')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      candidate: ${{ steps.package.outputs.candidate }}
+      digest: ${{ steps.package.outputs.digest }}
+      file_id: ${{ steps.package.outputs.file_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - id: package
+        name: Verify the released Nexus DLL and prepare the Vortex ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXUSMODS_FILE_ID: ${{ vars.NEXUSMODS_FILE_ID }}
+        run: python3 -I tools/nexus.py prepare
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/SyncGuard-${{ steps.package.outputs.version }}-Vortex.zip
+          archive: false
+          if-no-files-found: error
+
+  upload:
+    name: Approve SyncGuard ${{ needs.prepare.outputs.version }} for Nexus file ${{ needs.prepare.outputs.file_id }}
+    needs: prepare
+    if: >-
+      needs.prepare.outputs.file_id != '' &&
+      needs.prepare.outputs.digest != '' &&
+      github.ref == 'refs/heads/main' &&
+      github.triggering_actor == github.repository_owner
+    environment:
+      name: nexus
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck approval rules, latest tag, file ID and exact ZIP bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXUSMODS_FILE_ID: ${{ vars.NEXUSMODS_FILE_ID }}
+          APPROVED_FILE_ID: ${{ needs.prepare.outputs.file_id }}
+          APPROVED_VERSION: ${{ needs.prepare.outputs.version }}
+          APPROVED_CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          APPROVED_DIGEST: ${{ needs.prepare.outputs.digest }}
+        run: python3 -I tools/nexus.py approved
+      - name: Upload the approved main file for Mod Manager Download
+        id: nexus
+        uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          file_id: ${{ needs.prepare.outputs.file_id }}
+          filename: dist/SyncGuard-${{ needs.prepare.outputs.version }}-Vortex.zip
+          version: ${{ needs.prepare.outputs.version }}
+          display_name: SyncGuard - Vortex
+          description: Choose Mod Manager Download, enable SyncGuard in Vortex and deploy if prompted. Use the same version on every PC.
+          category: main
+          primary_mod_manager_download: 'true'
+          allow_mod_manager_download: 'true'
+          show_requirements_pop_up: 'false'
+          update_mod_version: 'true'
+          archive_existing_version: 'false'
+      - name: Record the published Nexus file version
+        env:
+          VERSION_ID: ${{ steps.nexus.outputs.version_id }}
+        run: printf 'Published Nexus file version `%s`\n' "$VERSION_ID" >> "$GITHUB_STEP_SUMMARY"

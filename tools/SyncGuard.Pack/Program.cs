@@ -52,7 +52,7 @@ namespace SyncGuard.Pack
                     return CheckPackage(args[1], args[2]);
                 }
 
-                Console.Error.WriteLine("usage: verify <root> <version> <revision|-> <payload|signed|installer|signed-installer> | keygen <private key> <public key .cs> | pack <private key> <version> <output> <dll> <pdb> <Info.json> | check <package> <public key .cs> | sign <mod folder> <signature> <private key> | assemble <mod folder> <signature>");
+                Console.Error.WriteLine("usage: verify <root> <version> <revision|-> <payload|signed|installer|signed-installer|nexus> | keygen <private key> <public key .cs> | pack <private key> <version> <output> <dll> <pdb> <Info.json> | check <package> <public key .cs> | sign <mod folder> <signature> <private key> | assemble <mod folder> <signature>");
                 return 2;
             }
             catch (Exception e)

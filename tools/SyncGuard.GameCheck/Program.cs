@@ -27,6 +27,12 @@ internal static partial class Program
             return SharedSavePreview(mod);
         }
 
+        bool nexus = mod.GetType("SyncGuard.Net.GitHubUpdates") == null;
+        if (args.Length > 1 && (args[1] == "nexus" || args[1] == "github"))
+        {
+            Expect(nexus == (args[1] == "nexus"), "the selected edition is " + args[1]);
+        }
+
         ForeignPatches();
         HitPolicy(mod);
         StatOverride(mod);
@@ -39,8 +45,15 @@ internal static partial class Program
         HostAreaLoad(mod);
         EntityReveal(mod);
         LoadAgreement(mod);
-        GitHubUpdates(mod);
-        SettingsMenu(mod);
+        if (nexus)
+        {
+            NexusEdition(mod);
+        }
+        else
+        {
+            GitHubUpdates(mod);
+        }
+        SettingsMenu(mod, nexus);
         Localization(mod);
         SpaceCombatSkip(mod);
         ProjectileLaunch(mod);

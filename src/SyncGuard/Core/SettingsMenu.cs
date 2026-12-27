@@ -66,7 +66,12 @@ namespace SyncGuard.Core
                 _tabs = new[]
                 {
                     strings.Get("Menu.Tab.Play"), strings.Get("Menu.Tab.Coop"), strings.Get("Menu.Tab.Reports"),
-                    strings.Get("Menu.Tab.Fixes"), strings.Get("Menu.Tab.Updates")
+                    strings.Get("Menu.Tab.Fixes"),
+#if NEXUS
+                    strings.Get("Menu.Tab.Reload")
+#else
+                    strings.Get("Menu.Tab.Updates")
+#endif
                 };
                 _tabLanguage = strings;
             }
@@ -119,6 +124,9 @@ namespace SyncGuard.Core
                         Toggle(ref s.FastSaveTransfer, strings.Get("Menu.FastSaveTransfer"));
                         Toggle(ref s.ShareSaves, strings.Get("Menu.ShareSaves"));
                         Toggle(ref s.Preflight, strings.Get("Menu.Preflight"));
+#if NEXUS
+                        GUILayout.Label(strings.Get("Menu.SharingHelp"));
+#endif
                         break;
                     case 2:
                         Toggle(ref s.DesyncReports, strings.Get("Menu.DesyncReports"));
@@ -132,21 +140,30 @@ namespace SyncGuard.Core
                         Toggle(ref s.ShareDigests, strings.Get("Menu.ShareDigests"));
                         Toggle(ref s.SendToHost, strings.Get("Menu.SendToHost"));
                         GUILayout.Label(strings.Get("Menu.LogPrivacy"));
+#if NEXUS
+                        GUILayout.Label(strings.Get("Menu.SessionLogSharing"));
+#endif
                         Toggle(ref s.CollectOnHost, strings.Get("Menu.CollectOnHost"));
                         break;
                     case 3:
                         DrawFixes(s, strings);
                         break;
                     case 4:
+#if !NEXUS
                         DrawUpdates(s, strings);
                         GUILayout.Space(10);
+#else
+                        GUILayout.Label(strings.Get("Menu.ManualReload"));
+#endif
                         Toggle(ref s.HotReload, strings.Get("Menu.HotReload"));
                         Toggle(ref s.HotReloadNotice, strings.Get("Menu.HotReloadNotice"));
+#if !NEXUS
                         Toggle(ref s.ShareUpdates, strings.Get("Menu.ShareUpdates"));
                         GUI.enabled = enabled && !locked && GitHubUpdates.AllowPeers;
                         Toggle(ref s.AcceptUpdates, strings.Get("Menu.AcceptUpdates"));
                         GUI.enabled = enabled && !locked;
                         GUILayout.Label(strings.Get("Menu.UpdatesRequireReload"));
+#endif
                         break;
                 }
             }

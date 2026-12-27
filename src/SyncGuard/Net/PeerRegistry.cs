@@ -25,8 +25,10 @@ namespace SyncGuard.Net
         /// <summary>As the host: takes what a client kept about a session that broke off.</summary>
         public const string SessionEnd = "diag.session-end/1";
 
+#if !NEXUS
         /// <summary>Takes a signed package with a newer version of the mod from another player.</summary>
         public const string UpdateAccept = "update.accept/1";
+#endif
 
         /// <summary>
         /// Takes a save as a difference against what it keeps (saves that travelled, and its own), and
@@ -75,7 +77,12 @@ namespace SyncGuard.Net
         {
             get
             {
-                var features = new List<string> { Features.Hello };
+                var features = new List<string>();
+                if (Main.Settings.ExchangeModLists)
+                {
+                    features.Add(Features.Hello);
+                }
+
                 if (Main.Settings.ShareDigests)
                 {
                     features.Add(Features.Digest);
@@ -95,10 +102,12 @@ namespace SyncGuard.Net
                     }
                 }
 
+#if !NEXUS
                 if (Updater.CanReceive)
                 {
                     features.Add(Features.UpdateAccept);
                 }
+#endif
 
                 if (SaveTransfer.Offered)
                 {

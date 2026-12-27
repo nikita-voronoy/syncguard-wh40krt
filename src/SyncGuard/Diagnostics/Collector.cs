@@ -195,11 +195,13 @@ namespace SyncGuard.Diagnostics
             Log.Debug("Queued " + kind + " (" + content.Length + " bytes) for actor " + actor);
         }
 
+#if !NEXUS
         /// <summary>Queues a file for one player.</summary>
         public static void Send(int actor, int tick, FileKind kind, byte[] content)
         {
             Enqueue(actor, tick, kind, content);
         }
+#endif
 
         /// <summary>Client side: queues a file for the host. Returns false if there is no host to send to.</summary>
         public static bool SendToHost(int tick, FileKind kind, byte[] content)
@@ -280,14 +282,16 @@ namespace SyncGuard.Diagnostics
                 return;
             }
 
+#if !NEXUS
             // A new version of the mod goes from any player to any player; everything else is evidence for the host.
             if (part!.Kind == FileKind.Update)
             {
                 Updater.OnPart(actor, part);
                 return;
             }
+#endif
 
-            if (part.Kind == FileKind.SharedSave)
+            if (part!.Kind == FileKind.SharedSave)
             {
                 return; // SharedSave listens for these itself.
             }

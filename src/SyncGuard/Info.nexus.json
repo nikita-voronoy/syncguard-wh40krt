@@ -1,0 +1,10 @@
+{
+  "Id": "SyncGuard",
+  "DisplayName": "SyncGuard (Nexus)",
+  "Author": "Nick Voronoy",
+  "Version": "@VERSION@",
+  "ManagerVersion": "0.25.0",
+  "Requirements": [],
+  "AssemblyName": "SyncGuard.dll",
+  "EntryMethod": "SyncGuard.Main.Load"
+}

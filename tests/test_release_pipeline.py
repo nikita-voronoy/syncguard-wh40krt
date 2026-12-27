@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 from functools import partial
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -72,6 +73,120 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual(build.payload(self.stage), build.payload(restored))
         self.assertFalse((restored / rc.DIST / rc.UPDATE).exists())
         self.assertFalse((restored / ".git").exists())
+
+    def add_nexus(self):
+        (self.repo / rc.NEXUS_TEMPLATE).write_text('{"Version":"@VERSION@","DisplayName":"SyncGuard (Nexus)"}\n')
+        rc.git("add", rc.NEXUS_TEMPLATE)
+        return self.change("build Nexus alongside the regular mod")
+
+    def test_legacy_candidate_uses_its_source_even_after_main_adds_nexus(self):
+        newer = self.add_nexus()
+        restored = self.tmp / "legacy"
+        rc.restore(restored, "0.8.1", self.sha, "0.8.0", newer)
+        self.assertFalse(rc.has_nexus(restored))
+        self.assertFalse((restored / rc.NEXUS_DIST).exists())
+        self.assertNotIn("nexus_sha256", json.loads((restored / "docs/releases/0.8.1.json").read_bytes()))
+        with patch.object(build, "isolated") as verify:
+            build.verify(restored, "0.8.1", self.source)
+        self.assertEqual([call.args[1][-1] for call in verify.call_args_list], ["payload"])
+
+    def test_offline_check_rebuilds_both_editions_at_the_same_revision(self):
+        source = self.add_nexus()
+        game = self.tmp / "game"
+        for file in ("Managed/Code.dll", "StreamingAssets/OwlcatUnityModManager.zip"):
+            path = game / "WH40KRT_Data" / file
+            path.parent.mkdir(parents=True)
+            path.touch()
+
+        def compile_copy(mounts, command):
+            copy = mounts[1]
+            self.assertFalse((copy / "dist").exists())
+            self.assertEqual(command[-1], source)
+            builds = [step for step in command[2].splitlines() if "dotnet build src/SyncGuard" in step]
+            self.assertEqual(len(builds), 2)
+            for step in builds:
+                self.assertIn("-t:Rebuild", step)
+                self.assertIn("-p:SourceRevisionId=$1", step)
+            self.assertNotIn("NexusEdition", builds[0])
+            self.assertIn("-p:NexusEdition=true", builds[1])
+            for dist, template in ((rc.DIST, "src/SyncGuard/Info.template.json"), (rc.NEXUS_DIST, rc.NEXUS_TEMPLATE)):
+                target = copy / dist
+                target.mkdir(parents=True)
+                (target / "Info.json").write_text((copy / template).read_text().replace("@VERSION@", "0.8.0"))
+                for name in rc.FILES[:2]:
+                    (target / name).write_bytes(f"{dist}/{name}".encode())
+
+        folder = self.tmp / "preflight"
+        with (patch.dict(os.environ, RT_GAME_DIR=str(game)), patch.object(build, "isolated", side_effect=compile_copy),
+              patch.object(build, "verify") as verify, patch("sys.stdout", new_callable=io.StringIO)):
+            cli.check(folder)
+        verify.assert_called_once_with(folder, "0.8.0", source)
+        self.assertEqual((folder / rc.NEXUS_DIST / "SyncGuard.dll").read_bytes(), b"dist/Nexus/SyncGuard/SyncGuard.dll")
+        self.assertEqual((folder / rc.DIST / "SyncGuard.dll").read_bytes(), b"dist/SyncGuard/SyncGuard.dll")
+        self.assertFalse((self.repo / rc.NEXUS_DIST).exists())
+
+    def reserve_nexus(self):
+        rc.git("tag", "v0.8.1", self.sha)
+        source = self.add_nexus()
+        stage = self.tmp / "both"
+        rc.export(source, stage)
+        version, commits = rc.plan(source, "0.8.1")
+        self.assertEqual(version, "0.8.2")
+        rc.render(stage, "0.8.1", version, commits, "2026-12-27")
+        for dist in (rc.DIST, rc.NEXUS_DIST):
+            for f in rc.FILES[:2]:
+                (stage / dist / f).write_bytes(f"{dist}/{f}".encode())
+        candidate = rc.commit_candidate(stage, source, "0.8.1", version, "2026-12-27")
+        rc.git("update-ref", rc.RC + version, candidate)
+        return source, stage, candidate
+
+    def test_nexus_reservation_restores_both_editions_without_changing_the_signed_payload(self):
+        source, stage, candidate = self.reserve_nexus()
+        gh = Mock()
+        gh.latest.return_value = "0.8.1"
+        gh.tag.side_effect = lambda v: self.sha if v == "0.8.1" else None
+        restored = self.tmp / "resumed"
+        with (patch.object(build, "isolated") as verify, patch.object(build, "build") as compile_mod,
+              patch("sys.stdout", new_callable=io.StringIO) as output):
+            self.assertEqual(cli.prepare(gh, restored, source, "0.8.1"), ("0.8.2", candidate))
+        compile_mod.assert_not_called()
+        self.assertEqual([call.args[1][-3:] for call in verify.call_args_list],
+                         [["0.8.2", source, "payload"], ["0.8.2", source, "nexus"],
+                          ["python3", "tests/verify_nexus_packages.py", source]])
+        info = json.loads((restored / "docs/releases/0.8.2.json").read_bytes())
+        for dist, key in ((rc.DIST, "sha256"), (rc.NEXUS_DIST, "nexus_sha256")):
+            self.assertEqual(set(info[key]), set(rc.FILES))
+            for name in rc.FILES:
+                data = (stage / dist / name).read_bytes()
+                self.assertEqual((restored / dist / name).read_bytes(), data)
+                self.assertEqual(info[key][name], rc.sha256(data))
+                self.assertIn(f"{rc.sha256(data)} {dist}/{name}", output.getvalue())
+        self.assertEqual(json.loads((restored / rc.NEXUS_DIST / "Info.json").read_bytes()),
+                         {"Version": "0.8.2", "DisplayName": "SyncGuard (Nexus)"})
+        self.assertNotEqual(info["sha256"], info["nexus_sha256"])
+        signed = ci.message(restored, "0.8.2")
+        for name in rc.FILES:
+            (restored / rc.NEXUS_DIST / name).unlink()
+        self.assertEqual(ci.message(restored, "0.8.2"), signed)
+
+    def test_nexus_candidate_requires_only_the_reviewed_files_and_hashes(self):
+        source, _, candidate = self.reserve_nexus()
+        for name, replacement in (("SyncGuard.dll", b"changed"), ("SyncGuard.pdb", None),
+                                  ("Info.json", b"{}"), ("other.dll", b"extra"), (rc.UPDATE, b"update")):
+            with self.subTest(name=name):
+                rc.git("checkout", "-q", "--detach", candidate)
+                path = self.repo / rc.NEXUS_DIST / name
+                if replacement is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(replacement)
+                rc.git("add", "-f", "--", str(path))
+                rc.git("commit", "-q", "--amend", "--no-edit")
+                changed = rc.git("rev-parse", "HEAD")
+                rc.git("update-ref", rc.RC + "0.8.2", changed)
+                rc.git("checkout", "-q", "main")
+                with self.assertRaises(ValueError):
+                    rc.restore(self.tmp / name, "0.8.2", changed, "0.8.1", source)
 
     def test_two_fixes_before_tag_and_immutable_reservation(self):
         newer = self.change("second")

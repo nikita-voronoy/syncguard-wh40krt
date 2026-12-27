@@ -1,6 +1,6 @@
 # Publishing SyncGuard
 
-The maintainer builds against the installed game on Linux. GitHub signs and publishes the update after the owner reviews the exact build. Players still use [Releases](https://github.com/nikita-voronoy/syncguard-wh40krt/releases) or the in-game updater.
+The maintainer builds both editions against the installed game on Linux. GitHub signs and publishes the update after the owner reviews the exact build. The [Vortex package](#nexus-mods-and-vortex) has its own approval.
 
 ## Regular release
 
@@ -10,6 +10,33 @@ The maintainer builds against the installed game on Linux. GitHub signs and publ
 4. After approval, GitHub signs the verified update. A separate job checks the result with the client's public key before creating a draft. It builds and verifies the ZIP and EXE, uploads all four assets including `SyncGuard.update` and `SHA256SUMS.txt`, reads them back, publishes the draft and verifies the tag and files again.
 
 **Approval authorizes installation of these exact bytes, including lobby transfers.** The detached signature is passed to the publishing job as public data and may appear in Actions logs before the release is visible. Removing a draft or tag cannot recall signed copies.
+
+## Nexus Mods and Vortex
+
+The [Rogue Trader extension](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/40bd2367874989f66fa353a91ba4239f06a94b58/game-warhammer40kroguetrader/index.js#L795-L852) recognises a UMM plugin by its DLL. The ZIP contains only `SyncGuard/SyncGuard.dll`, `SyncGuard/SyncGuard.pdb` and `SyncGuard/Info.json`. Vortex deploys them together under `UnityModManager/SyncGuard`. The DLL embeds the MIT license. Do not use a FOMOD wrapper or bundle the GitHub installer.
+
+For a local test with the game libraries and .NET 10, run these commands from the repository root.
+
+```bash
+dotnet build src/SyncGuard -c Release -p:NexusEdition=true
+python3 -I tools/nexus.py pack
+```
+
+In Vortex, select **Install From File** and choose `dist/SyncGuard-X.Y.Z-Vortex.zip`. Check the deployed folder and **Ctrl+F10 → SyncGuard (Nexus)**. The local package uses the checkout version. Use the verified Actions artifact for a release.
+
+### Initial setup
+
+1. Create the first **Main** file in the Nexus draft with the verified Vortex ZIP. Allow mod manager downloads and mark the file as primary. Publishing the page is a separate manual decision. Under **Manage Files → … → Advanced**, copy the [file ID for automated uploads](https://github.com/Nexus-Mods/upload-action#how-to-find-the-file-id--mod-id). The page ID and file version ID cannot replace it.
+2. In the GitHub repository, create an environment named **nexus**. Restrict deployments to the branch `main`, require the repository owner as the only reviewer, allow self-review and disable administrator bypass. Store the [Nexus API key](https://www.nexusmods.com/settings/api-keys) only as the environment secret `NEXUSMODS_API_KEY`. Keep the release signing key in **release**.
+3. To enable upload requests, set the **repository variable** `NEXUSMODS_FILE_ID` to the main file ID. Leaving it empty keeps automatic runs in package-only mode.
+
+### Each release
+
+`./release check` verifies both builds offline. The release candidate records `nexus_sha256` separately from the signed GitHub payload. After **Release** publishes, [Nexus Mods](../.github/workflows/nexus.yml) checks the latest tag, reserved commit, source and file hashes. It saves a ready-to-install ZIP as an Actions artifact. The four GitHub Release assets stay unchanged.
+
+Review the destination file ID, version, commit and ZIP SHA-256. **Approving nexus publishes that file version** via the official upload action and updates the mod version. The job verifies the destination, protected environment and ZIP digest again after approval. It enables **Mod Manager Download** and makes this the primary file. It does not edit the description of the mod page.
+
+For recovery, check **Manage Files** first. The upload API creates a version on each request. If the version is absent, start a new **Nexus Mods** run on `main` with the latest version number and select **Request owner approval**. A manual run defaults to package only. Re-running an upload attempt is blocked. Older releases without a Nexus payload require a separate initial package.
 
 ## Test the signer without publishing
 

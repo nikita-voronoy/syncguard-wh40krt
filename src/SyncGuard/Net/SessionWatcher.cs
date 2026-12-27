@@ -247,7 +247,9 @@ namespace SyncGuard.Net
                 PeerRegistry.PublishLocal();
                 RefreshRoom();
                 Preflight.Poll(Players);
+#if !NEXUS
                 Updater.Poll(Players);
+#endif
             }
 
             Rejoin.Poll();
@@ -293,7 +295,9 @@ namespace SyncGuard.Net
             PeerRegistry.Reset();
             Preflight.Reset();
             DesyncObserver.ResetSession();
+#if !NEXUS
             Updater.Reset();
+#endif
             SaveTransfer.OnLeftRoom();
             SharedSave.Reset();
             RoleMemory.Reset();
@@ -332,7 +336,9 @@ namespace SyncGuard.Net
                 KnownActors.Remove(gone);
                 Collector.OnPeerLeft(gone);
                 SharedSave.OnPeerLeft(gone);
+#if !NEXUS
                 Updater.OnPeerLeft(gone);
+#endif
             }
 
             for (int i = 0; i < Players.Count; i++)
@@ -373,9 +379,11 @@ namespace SyncGuard.Net
 
             text.Append("  the save between players: ").Append(SaveTransfer.Status).Append('\n');
 
+#if !NEXUS
             text.Append("  newer versions from other players: ")
                 .Append(Main.Settings.AcceptUpdates ? "accepted if signed by the mod's author" : "not accepted (AcceptUpdates is off)")
                 .Append(Main.Settings.ShareUpdates ? "; this version is offered to players with an older one" : "; this version is not offered to others").Append('\n');
+#endif
 
             List<OwnerSummary> owners = PatchAudit.Owners();
             if (owners.Count == 0)
