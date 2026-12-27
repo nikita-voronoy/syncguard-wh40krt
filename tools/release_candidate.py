@@ -16,6 +16,8 @@ REPO = "nikita-voronoy/syncguard-wh40krt"
 ROOT = versions.ROOT
 FILES = ("SyncGuard.dll", "SyncGuard.pdb", "Info.json")
 DIST = "dist/SyncGuard"
+NEXUS_DIST = "dist/Nexus/SyncGuard"
+NEXUS_TEMPLATE = "src/SyncGuard/Info.nexus.json"
 UPDATE = "SyncGuard.update"
 SHA = re.compile(r"[0-9a-f]{40}")
 NUMBER = re.compile(r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}")
@@ -109,6 +111,22 @@ def plan(source, previous):
     return version, commits
 
 
+def has_nexus(folder):
+    return (folder / NEXUS_TEMPLATE).is_file()
+
+
+def distributions(folder):
+    return (DIST, NEXUS_DIST) if has_nexus(folder) else (DIST,)
+
+
+def render_nexus(folder, version):
+    if has_nexus(folder):
+        template = (folder / NEXUS_TEMPLATE).read_text(encoding="utf-8")
+        target = folder / NEXUS_DIST
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "Info.json").write_text(template.replace("@VERSION@", version), encoding="utf-8")
+
+
 def render(folder, previous, version, commits, date):
     props = (folder / "Directory.Build.props").read_text(encoding="utf-8")
     current = re.search(r"<ModVersion>([^<]+)</ModVersion>", props).group(1)
@@ -116,6 +134,7 @@ def render(folder, previous, version, commits, date):
     versions.apply_version(current, version, commits, date, old, root=folder)
     template = (folder / "src/SyncGuard/Info.template.json").read_text(encoding="utf-8")
     (folder / DIST / "Info.json").write_text(template.replace("@VERSION@", version), encoding="utf-8")
+    render_nexus(folder, version)
     require(not (folder / f"signatures/{version}.sig").exists(),
             "This version already has a signature. Finish its original release first.")
 
@@ -123,12 +142,14 @@ def render(folder, previous, version, commits, date):
 def metadata(folder, source, previous, version, date):
     info = {"source": source, "previous": previous, "version": version, "date": date,
             "sha256": {f: sha256((folder / DIST / f).read_bytes()) for f in FILES}}
+    if has_nexus(folder):
+        info["nexus_sha256"] = {f: sha256((folder / NEXUS_DIST / f).read_bytes()) for f in FILES}
     return (json.dumps(info, indent=2, sort_keys=True) + "\n").encode()
 
 
-def release_paths(version):
+def release_paths(folder, version):
     return ("Directory.Build.props", "CHANGELOG.md", f"docs/releases/{version}.md",
-            f"docs/releases/{version}.json", *(f"{DIST}/{name}" for name in FILES))
+            f"docs/releases/{version}.json", *(f"{dist}/{name}" for dist in distributions(folder) for name in FILES))
 
 
 def commit_candidate(folder, source, previous, version, date):
@@ -138,7 +159,7 @@ def commit_candidate(folder, source, previous, version, date):
     with tempfile.TemporaryDirectory() as tmp:
         index = Path(tmp) / "index"
         git("read-tree", source, index=index)
-        for name in release_paths(version):
+        for name in release_paths(folder, version):
             blob = git("hash-object", "-w", "--stdin", data=(folder / name).read_bytes())
             git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}", index=index)
         tree = git("write-tree", index=index)
@@ -168,20 +189,23 @@ def restore(folder, version, candidate, previous, main, *, unpublished=False):
             "Unexpected release subject")
     expected, commits = plan(source, previous)
     require(expected == version, "Release number does not match the approved changes")
-    paths = release_paths(version)
+    # The reviewed parent decides which editions are mandatory, even when main
+    # has since changed. Neither the candidate's paths nor its metadata can opt in or out.
+    export(source, folder)
+    paths = release_paths(folder, version)
     changed = git("diff", "--no-renames", "--name-only", "-z", source, candidate, raw=True)
     require(set(changed.decode().split("\0")) - {""} <= set(paths), "Unexpected candidate changes")
     for path in paths:
         require(git("ls-tree", candidate, "--", path).startswith("100644 blob "),
                 f"Missing or non-regular candidate file: {path}")
-    export(source, folder)
     manifest = git("show", f"{candidate}:docs/releases/{version}.json", raw=True)
     date = datetime.date.fromisoformat(json.loads(manifest)["date"]).isoformat()
     render(folder, previous, version, commits, date)
-    for name in FILES[:2]:
-        data = git("show", f"{candidate}:{DIST}/{name}", raw=True)
-        require(0 < len(data) < 4 * 1024 * 1024, "Invalid binary size")
-        (folder / DIST / name).write_bytes(data)
+    for dist in distributions(folder):
+        for name in FILES[:2]:
+            data = git("show", f"{candidate}:{dist}/{name}", raw=True)
+            require(0 < len(data) < 4 * 1024 * 1024, "Invalid binary size")
+            (folder / dist / name).write_bytes(data)
     (folder / f"docs/releases/{version}.json").write_bytes(metadata(folder, source, previous, version, date))
     for path in paths:
         require((folder / path).read_bytes() == git("show", f"{candidate}:{path}", raw=True),

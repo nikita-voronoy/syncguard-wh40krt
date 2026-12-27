@@ -8,7 +8,7 @@ import stat
 import subprocess
 import tempfile
 
-from release_candidate import DIST, FILES, require, sha256
+from release_candidate import DIST, FILES, distributions, has_nexus, require, sha256
 
 
 def isolated(mounts, command):
@@ -44,25 +44,29 @@ def build(folder, source):
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "src"
         shutil.copytree(folder, copy)
-        # The tracked development DLL is never a fallback for a failed compilation.
-        shutil.rmtree(copy / DIST)
+        # Neither edition may fall back to a tracked or previously built DLL.
+        shutil.rmtree(copy / "dist")
         (copy / "NuGet.Config").write_text("<configuration><packageSources><clear /></packageSources></configuration>")
+        steps = """
+            dotnet run --project tests/SyncGuard.Logic.Tests -c Release
+            python3 -m unittest discover -s tests -p 'test_*.py'
+            dotnet build src/SyncGuard -c Release -t:Rebuild "-p:SourceRevisionId=$1"
+        """
+        if has_nexus(folder):
+            steps += 'dotnet build src/SyncGuard -c Release -t:Rebuild "-p:SourceRevisionId=$1" -p:NexusEdition=true'
         isolated(["--bind", copy, "/build", "--ro-bind", game / managed, "/game/" + managed,
                   "--ro-bind", game / umm, "/game/" + umm, "--chdir", "/build"],
-                 ["sh", "-ec", """
-                    dotnet run --project tests/SyncGuard.Logic.Tests -c Release
-                    python3 -m unittest discover -s tests -p 'test_*.py'
-                    dotnet build src/SyncGuard -c Release -t:Rebuild "-p:SourceRevisionId=$1"
-                 """, "build", source])
-        for name in FILES:
-            path = copy / DIST / name
-            require(path.resolve() == path and stat.S_ISREG(path.lstat().st_mode)
-                    and 0 < path.stat().st_size <= 4 * 1024 * 1024, f"Invalid build output: {name}")
-            target = folder / DIST / name
-            if name == "Info.json":
-                require(target.read_bytes() == path.read_bytes(), "Build changed the reviewed manifest")
-            else:
-                target.write_bytes(path.read_bytes())
+                 ["sh", "-ec", steps, "build", source])
+        for dist in distributions(folder):
+            for name in FILES:
+                path = copy / dist / name
+                require(path.resolve() == path and stat.S_ISREG(path.lstat().st_mode)
+                        and 0 < path.stat().st_size <= 4 * 1024 * 1024, f"Invalid build output: {dist}/{name}")
+                target = folder / dist / name
+                if name == "Info.json":
+                    require(target.read_bytes() == path.read_bytes(), f"Build changed the reviewed manifest in {dist}")
+                else:
+                    target.write_bytes(path.read_bytes())
 
 
 def verify(folder, version, source):
@@ -71,14 +75,22 @@ def verify(folder, version, source):
         copy = Path(tmp) / "verify"
         shutil.copytree(folder, copy)
         (copy / "NuGet.Config").write_text("<configuration><packageSources><clear /></packageSources></configuration>")
-        isolated(["--bind", copy, "/build", "--chdir", "/build"],
-                 ["dotnet", "run", "--project", "tools/SyncGuard.Pack", "-c", "Release", "--",
-                  "verify", "/build", version, source, "payload"])
+        mounts = ["--bind", copy, "/build", "--chdir", "/build"]
+        command = ["dotnet", "run", "--project", "tools/SyncGuard.Pack", "-c", "Release", "--",
+                   "verify", "/build", version, source]
+        isolated(mounts, [*command, "payload"])
+        if has_nexus(folder):
+            isolated(mounts, [*command, "nexus"])
+            isolated(mounts, ["python3", "tests/verify_nexus_packages.py", source])
 
 
-def payload(folder):
-    return {name: (folder / DIST / name).read_bytes() for name in FILES}
+def payload(folder, dist=DIST):
+    return {name: (folder / dist / name).read_bytes() for name in FILES}
 
 
 def fingerprints(files):
     return {name: sha256(data) for name, data in files.items()}
+
+
+def candidate_fingerprints(folder):
+    return {dist: fingerprints(payload(folder, dist)) for dist in distributions(folder)}

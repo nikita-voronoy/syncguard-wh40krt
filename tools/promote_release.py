@@ -125,6 +125,9 @@ def inspect_release(api, folder, candidate, main, summary):
     # Only reviewed main provides the verifier. Candidate binaries are treated as data.
     run(ROOT, "dotnet", "run", "--project", "tools/SyncGuard.Pack", "-c", "Release", "--",
         "verify", str(folder), version, source, "payload")
+    if rc.has_nexus(folder):
+        run(ROOT, "dotnet", "run", "--project", "tools/SyncGuard.Pack", "-c", "Release", "--",
+            "verify", str(folder), version, source, "nexus")
     digest = sha256(body)
     summary.write(f"## Review SyncGuard {version}\n\n")
     for name, commit in (("Source", source), ("Reserved build", candidate), ("Workflow", main)):
@@ -133,6 +136,9 @@ def inspect_release(api, folder, candidate, main, summary):
     summary.write("\n| File | SHA-256 |\n|---|---|\n")
     for name in rc.FILES:
         summary.write(f"| {name} | `{sha256((folder / DIST / name).read_bytes())}` |\n")
+    if rc.has_nexus(folder):
+        for name in rc.FILES:
+            summary.write(f"| Nexus/{name} | `{sha256((folder / rc.NEXUS_DIST / name).read_bytes())}` |\n")
     summary.write(f"| Update body | `{digest}` |\n\n")
     summary.write("Approval authorizes this exact update, including lobby transfers. "
                   "Its detached signature can be public before the installers are published.\n")

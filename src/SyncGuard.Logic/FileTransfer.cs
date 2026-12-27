@@ -21,8 +21,10 @@ namespace SyncGuard.Logic
         /// <summary>The sender's event journal from the moment a session ended, compressed.</summary>
         SessionTrace = 5,
 
+#if !NEXUS
         /// <summary>A signed package with a newer version of the mod.</summary>
         Update = 6,
+#endif
 
         /// <summary>A save that the sender's player has just made, for the other players to keep (SharedSave).</summary>
         SharedSave = 7,
@@ -116,7 +118,12 @@ namespace SyncGuard.Logic
 
             int offset = Wire.HeaderSize;
             byte kind = framed[offset + 4];
+#if NEXUS
+            // Preserve the wire numbers of reports and saves, but reject peer mod packages (kind 6).
+            if (kind < (byte)FileKind.Report || (kind > (byte)FileKind.SessionTrace && kind != (byte)FileKind.SharedSave))
+#else
             if (kind < (byte)FileKind.Report || kind > (byte)FileKind.SharedSave)
+#endif
             {
                 return false;
             }

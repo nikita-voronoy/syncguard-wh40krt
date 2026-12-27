@@ -13,22 +13,28 @@ using SyncGuard.Logic;
 namespace SyncGuard.Pack
 {
     // Read managed binaries as data. Never load or execute the candidate or its installer.
-    internal static class Inspection
+    internal static partial class Inspection
     {
         public static int Verify(string root, string version, string revision, string mode)
         {
             bool signed = mode is "signed" or "signed-installer";
-            Require(signed || mode is "payload" or "installer", "unknown verification mode");
+            bool nexus = mode == "nexus";
+            Require(nexus || signed || mode is "payload" or "installer", "unknown verification mode");
             string dist = Path.Combine(root, "dist");
-            string mod = Path.Combine(dist, "SyncGuard");
+            string mod = nexus ? NexusFolder(dist) : Path.Combine(dist, "SyncGuard");
             var files = UpdatePackage.Files.ToDictionary(name => name, name => File.ReadAllBytes(Path.Combine(mod, name)));
             using var manifest = JsonDocument.Parse(files["Info.json"]);
             Require(manifest.RootElement.GetProperty("Id").GetString() == "SyncGuard"
                 && manifest.RootElement.GetProperty("Version").GetString() == version, "wrong manifest");
             using var dll = new PEReader(new MemoryStream(files["SyncGuard.dll"]));
             CheckAssembly(dll, "SyncGuard", version);
-            CheckSymbols(dll, files["SyncGuard.pdb"], root, version, revision);
-            if (revision != "-")
+            if (nexus)
+            {
+                CheckNexusManifest(root, manifest.RootElement, version);
+                CheckNexusCode(dll.GetMetadataReader());
+            }
+            CheckSymbols(dll, files["SyncGuard.pdb"], root, version, revision, nexus);
+            if (nexus || revision != "-")
             {
                 CheckResources(dll, root, "src/SyncGuard", new Dictionary<string, byte[]>());
             }
@@ -68,7 +74,7 @@ namespace SyncGuard.Pack
                 $"expected {name} {version}, found {md.GetString(assembly.Name)} {assembly.Version}");
         }
 
-        private static void CheckSymbols(PEReader file, byte[] symbols, string root, string version, string revision)
+        private static void CheckSymbols(PEReader file, byte[] symbols, string root, string version, string revision, bool nexus)
         {
             var cv = file.ReadDebugDirectory().Single(entry => entry.Type == DebugDirectoryEntryType.CodeView);
             using var provider = MetadataReaderProvider.FromPortablePdbStream(new MemoryStream(symbols));
@@ -76,7 +82,7 @@ namespace SyncGuard.Pack
             var id = new BlobContentId(pdb.DebugMetadataHeader!.Id);
             Require(file.ReadCodeViewDebugDirectoryData(cv).Guid == id.Guid && cv.Stamp == id.Stamp,
                 "PDB does not belong to this DLL");
-            if (revision == "-")
+            if (!nexus && revision == "-")
             {
                 return; // PR packaging may use the last tracked development build.
             }
@@ -87,21 +93,36 @@ namespace SyncGuard.Pack
                     && md.GetMemberReference((MemberReferenceHandle)a.Constructor).Parent is { Kind: HandleKind.TypeReference } parent
                     && md.GetString(md.GetTypeReference((TypeReferenceHandle)parent).Name) == "AssemblyInformationalVersionAttribute");
             var reader = md.GetBlobReader(attribute.Value);
-            Require(reader.ReadUInt16() == 1 && reader.ReadSerializedString() == version + "+" + revision,
-                "DLL was built for a different source commit");
+            string? info = reader.ReadUInt16() == 1 ? reader.ReadSerializedString() : null;
+            Require(revision == "-"
+                ? info == version || info?.StartsWith(version + "+", StringComparison.Ordinal) == true
+                : info == version + "+" + revision, "DLL was built for a different source commit");
 
             // The release build always runs at /build, with portable symbols and SHA-256 document hashes.
             var sources = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
                 .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
                 .Where(path => !path.Contains("/obj/") && !path.Contains("/bin/")).ToHashSet();
-            sources.Add("installer/SyncGuard.Setup/InstallerCore.cs");
-            sources.Add("installer/SyncGuard.Setup/UpdateBackup.cs");
+            if (nexus)
+            {
+                sources.ExceptWith(NexusExcludedSources);
+            }
+            else
+            {
+                sources.Add("installer/SyncGuard.Setup/InstallerCore.cs");
+                sources.Add("installer/SyncGuard.Setup/UpdateBackup.cs");
+            }
             foreach (var handle in pdb.Documents)
             {
                 var document = pdb.GetDocument(handle);
                 string name = pdb.GetString(document.Name);
+                if (nexus && revision == "-")
+                {
+                    name = LocalDocument(root, name);
+                }
                 if (name.StartsWith("/build/src/SyncGuard/obj/", StringComparison.Ordinal))
                 {
+                    Require(!nexus || name is "/build/src/SyncGuard/obj/Nexus/Release/SyncGuard.AssemblyInfo.cs"
+                        or "/build/src/SyncGuard/obj/Nexus/Debug/SyncGuard.AssemblyInfo.cs", "unexpected generated PDB source: " + name);
                     continue;
                 }
                 const string prefix = "/build/";

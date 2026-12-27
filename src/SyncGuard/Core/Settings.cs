@@ -8,6 +8,16 @@ namespace SyncGuard.Core
     /// <summary>Unity Mod Manager settings, stored in Settings.xml next to the mod.</summary>
     public sealed class Settings : UnityModManager.ModSettings
     {
+        // XML fields already present in Settings.xml take precedence over these defaults.
+#if NEXUS
+        private const bool ShareByDefault = false;
+#else
+        private const bool ShareByDefault = true;
+#endif
+
+        // The regular edition has always exchanged code mod lists independently of logging.
+        internal bool ExchangeModLists => ShareByDefault || Preflight;
+
         /// <summary>Master switch for all fixes. A fix also needs every player in the session to have it.</summary>
         public bool Fixes = true;
 
@@ -117,7 +127,7 @@ namespace SyncGuard.Core
         public bool FixVendorStart = true;
 
         /// <summary>Compare every player's mods and DLCs in the lobby and log what differs.</summary>
-        public bool Preflight = true;
+        public bool Preflight = ShareByDefault;
 
         /// <summary>Write a report folder when the game detects a desync.</summary>
         public bool DesyncReports = true;
@@ -126,13 +136,13 @@ namespace SyncGuard.Core
         public bool StateDump = true;
 
         /// <summary>Exchange state digests with other players who run the mod to name the diverged objects.</summary>
-        public bool ShareDigests = true;
+        public bool ShareDigests = ShareByDefault;
 
         /// <summary>As a client: send this machine's desync report and log tail to the host.</summary>
-        public bool SendToHost = true;
+        public bool SendToHost = ShareByDefault;
 
         /// <summary>As the host: accept and store the reports and logs that clients send.</summary>
-        public bool CollectOnHost = true;
+        public bool CollectOnHost = ShareByDefault;
 
         /// <summary>
         /// When a co-op session ends, keep the tail of the game log and the event journal. A client sends them to the
@@ -162,7 +172,7 @@ namespace SyncGuard.Core
         /// Send every manual and quick save made in a co-op session to the other players who run the mod, to keep as
         /// "Player: save name". It travels as a difference in the background.
         /// </summary>
-        public bool ShareSaves = true;
+        public bool ShareSaves = ShareByDefault;
 
         /// <summary>
         /// When a client's connection breaks during a session, keep the session on both machines and reconnect, for up
@@ -184,6 +194,7 @@ namespace SyncGuard.Core
         /// <summary>Which defaults of earlier versions this file has been brought up to date with.</summary>
         public int SettingsRevision;
 
+#if !NEXUS
         /// <summary>
         /// Take a newer version of the mod from another player in the lobby. A package is taken only if it is
         /// signed with the mod author's key and is a higher version than this one. Off unless the owner of this
@@ -198,6 +209,7 @@ namespace SyncGuard.Core
 
         /// <summary>Pause both GitHub auto-install and accepting packages in the lobby.</summary>
         public bool LockVersion;
+#endif
 
         /// <summary>
         /// Send and take the save between players as a difference against the one that travelled last,
@@ -206,8 +218,10 @@ namespace SyncGuard.Core
         /// </summary>
         public bool FastSaveTransfer = true;
 
+#if !NEXUS
         /// <summary>Send this copy's version, in the lobby, to players whose copy is older and accepts updates.</summary>
         public bool ShareUpdates = true;
+#endif
 
         /// <summary>
         /// Load a new version of the mod as soon as its DLL in this folder changes, without restarting the

@@ -57,19 +57,20 @@ class GitHub:
         require({"creation", "update", "deletion", "non_fast_forward"} <= {rule["type"] for rule in rules},
                 "Missing rc/* protections. See docs/publishing.md before signing.")
 
-    def check_environment(self):
+    def check_environment(self, name="release"):
         # GitHub can implicitly create an environment if it was deleted. Fail closed.
-        env = self.request("environments/release")
+        require(name in ("release", "nexus"), "Unknown deployment environment")
+        env = self.request("environments/" + name)
         approvals = [rule for rule in env["protection_rules"] if rule["type"] == "required_reviewers"]
-        require(env["name"] == "release" and env["can_admins_bypass"] is False
+        require(env["name"] == name and env["can_admins_bypass"] is False
                 and len(approvals) == 1 and approvals[0]["prevent_self_review"] is False
                 and [(x["type"], x["reviewer"]["login"]) for x in approvals[0]["reviewers"]]
                 == [("User", REPO.split("/")[0])], "Release requires approval by the owner without admin bypass")
-        policies = self.request("environments/release/deployment-branch-policies")
+        policies = self.request(f"environments/{name}/deployment-branch-policies")
         require(env["deployment_branch_policy"] == {"protected_branches": False, "custom_branch_policies": True}
                 and policies["total_count"] == 1
                 and [(r["type"], r["name"]) for r in policies["branch_policies"]] == [("branch", "main")],
-                "Only the main branch may use the release environment")
+                f"Only the main branch may use the {name} environment")
 
     def latest(self):
         tag = self.request("releases/latest")["tag_name"]

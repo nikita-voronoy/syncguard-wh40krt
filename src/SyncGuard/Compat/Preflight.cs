@@ -50,6 +50,10 @@ namespace SyncGuard.Compat
         /// <summary>Called on every poll while in a room. Logs the comparison once it has settled and changed.</summary>
         public static void Poll(List<PlayerRef> players)
         {
+            if (!Main.Settings.ExchangeModLists)
+            {
+                return;
+            }
             GreetNewPeers(players);
 
             var strings = L10n.Current;
@@ -73,6 +77,11 @@ namespace SyncGuard.Compat
 
         public static void OnHello(int actor, byte[] framed)
         {
+            if (!Main.Settings.ExchangeModLists)
+            {
+                return;
+            }
+
             try
             {
                 string text = Encoding.UTF8.GetString(framed, Wire.HeaderSize, framed.Length - Wire.HeaderSize);

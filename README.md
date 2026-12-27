@@ -20,6 +20,18 @@ SyncGuard is distributed under the [MIT License](LICENSE). The game, its assets 
 
 ## Download and install
 
+### Nexus Mods with Vortex
+
+1. Manage Rogue Trader in Vortex. Install the [game extension](https://www.nexusmods.com/site/mods/1627) if prompted.
+2. Choose **Mod Manager Download** on the SyncGuard Files tab. In Vortex, **Enable** the mod and **Deploy** if prompted.
+3. Start the game. **Ctrl+F10** should show **SyncGuard (Nexus)**. The game includes Unity Mod Manager.
+
+Use the same edition and version on every PC. To test a local `SyncGuard-<version>-Vortex.zip`, use **Install From File** in Vortex. If switching from a manual install, move the old `SyncGuard` folder outside `UnityModManager` first.
+
+Update through Vortex. This edition supports hot reload after deployment. GitHub downloads and transfers of the mod itself between players are disabled. Sharing extra saves, reports, state digests and mod lists is opt-in on a fresh install.
+
+### GitHub
+
 Ready-to-install builds are published on the **[Releases](https://github.com/nikita-voronoy/syncguard-wh40krt/releases)** page:
 
 - `SyncGuard-<version>-Setup.exe` — single-file Windows installer;

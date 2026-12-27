@@ -474,6 +474,12 @@ namespace SyncGuard.Diagnostics
 
         private static void OnMessage(int actor, WireMessage type, byte[] framed)
         {
+#if NEXUS
+            if (!Main.Settings.ShareDigests)
+            {
+                return;
+            }
+#endif
             if (type != WireMessage.Digest || !DigestCodec.TryDecode(framed, framed.Length, out DigestPart? part))
             {
                 return;

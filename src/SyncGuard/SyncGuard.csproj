@@ -26,6 +26,15 @@
 
     <!-- The ready-to-install mod folder. -->
     <DistDir>$(MSBuildProjectDirectory)/../../dist/SyncGuard</DistDir>
+    <InfoTemplate>Info.template.json</InfoTemplate>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(NexusEdition)' == 'true'">
+    <DefineConstants>$(DefineConstants);NEXUS</DefineConstants>
+    <InfoTemplate>Info.nexus.json</InfoTemplate>
+    <DistDir>$(MSBuildProjectDirectory)/../../dist/Nexus/SyncGuard</DistDir>
+    <OutputPath>bin/Nexus/$(Configuration)/</OutputPath>
+    <IntermediateOutputPath>obj/Nexus/$(Configuration)/</IntermediateOutputPath>
   </PropertyGroup>
 
   <Target Name="CheckGameDir" BeforeTargets="ExtractModManager;ResolveAssemblyReferences">
@@ -46,7 +55,16 @@
   <ItemGroup>
     <!-- Game-independent logic, shared as source with the unit tests. -->
     <Compile Include="../SyncGuard.Logic/**/*.cs" LinkBase="Logic" />
+  </ItemGroup>
 
+  <ItemGroup Condition="'$(NexusEdition)' == 'true'">
+    <!-- No online client, peer updater, package parser or installer in this distribution. -->
+    <Compile Remove="Net/GitHubUpdates.cs;Net/Updater.cs;Core/UpdateKey.cs;Core/SettingsMenu.Updates.cs" />
+    <Compile Remove="../SyncGuard.Logic/GitHubRelease.cs;../SyncGuard.Logic/LegacyRollback.cs;../SyncGuard.Logic/UpdatePackage.cs;../SyncGuard.Logic/UpdatePlan.cs" />
+    <ExcludedWebClients Include="$(ManagedDir)/UnityEngine.UnityWebRequest*.dll;$(ManagedDir)/System.Net.Http.dll" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(NexusEdition)' != 'true'">
     <!-- The installer's way of replacing the mod's files (all or nothing), used for updates received from another player. -->
     <Compile Include="../../installer/SyncGuard.Setup/InstallerCore.cs" LinkBase="Installer" />
     <Compile Include="../../installer/SyncGuard.Setup/UpdateBackup.cs" LinkBase="Installer" />
@@ -57,7 +75,7 @@
       Every assembly the game ships, none copied to the output: the game already has them.
       This includes Harmony (0Harmony.dll); the mod must use the game's copy, not its own.
     -->
-    <Reference Include="$(ManagedDir)/*.dll" Private="false" />
+    <Reference Include="$(ManagedDir)/*.dll" Exclude="@(ExcludedWebClients)" Private="false" />
     <Reference Include="UnityModManager" Private="false">
       <HintPath>$(UmmCache)/UnityModManager/UnityModManager.dll</HintPath>
     </Reference>
@@ -66,7 +84,7 @@
   <!-- dist/SyncGuard = SyncGuard.dll + Info.json: copy this folder into the game's UnityModManager folder. -->
   <Target Name="AssembleDist" AfterTargets="Build">
     <PropertyGroup>
-      <InfoJson>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/Info.template.json').Replace('@VERSION@', '$(ModVersion)'))</InfoJson>
+      <InfoJson>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/$(InfoTemplate)').Replace('@VERSION@', '$(ModVersion)'))</InfoJson>
     </PropertyGroup>
     <MakeDir Directories="$(DistDir)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(DistDir)" />

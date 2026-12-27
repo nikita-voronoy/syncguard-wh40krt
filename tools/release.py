@@ -49,9 +49,11 @@ def check(folder):
     require(not git("status", "--porcelain"), "Check a clean commit so the result identifies its source")
     rc.export(source, folder)
     version = rc.versions.read_source_version()
+    rc.render_nexus(folder, version)
     builder.build(folder, source)
     builder.verify(folder, version, source)
-    print("Offline checks passed for", source, "(no signing or publishing).")
+    editions = "SyncGuard and SyncGuard Nexus" if rc.has_nexus(folder) else "SyncGuard"
+    print(f"Offline checks passed for {editions} at {source} (no signing or publishing).")
 
 
 def ensure_previous(api, previous):
@@ -80,10 +82,11 @@ def prepare(api, folder, source, previous):
     require(api.tag(version) is None, "Conflicting release tag")
     require(git("show", f"v{previous}:src/SyncGuard/Core/UpdateKey.cs", raw=True)
             == (folder / "src/SyncGuard/Core/UpdateKey.cs").read_bytes(), "Public update key changed")
-    approved = builder.fingerprints(builder.payload(folder))
+    approved = builder.candidate_fingerprints(folder)
     print(f"Unsigned SyncGuard {version} from {base}")
-    for name, digest in approved.items():
-        print(digest, name)
+    for dist, digests in approved.items():
+        for name, digest in digests.items():
+            print(digest, f"{dist}/{name}")
     print((folder / f"docs/releases/{version}.md").read_text(encoding="utf-8"))
     ensure_previous(api, previous)
 
@@ -92,7 +95,7 @@ def prepare(api, folder, source, previous):
         restored = folder.parent / "reserved"
         # Check the exact ref locally before its first and only push.
         rc.restore(restored, version, candidate, previous, source, unpublished=True)
-        require(builder.fingerprints(builder.payload(restored)) == approved, "Reservation differs from checked files")
+        require(builder.candidate_fingerprints(restored) == approved, "Reservation differs from checked files")
         rc.push_once(version, candidate)
     return version, candidate
 

@@ -4,6 +4,10 @@
   <text key="Menu.Tab.Coop">Кооператив</text>
   <text key="Menu.Tab.Reports">Отчёты</text>
   <text key="Menu.Tab.Fixes">Исправления</text>
+  <text key="Menu.Tab.Reload">Перезагрузка</text>
+  <text key="Menu.ManualReload">Обновляйте SyncGuard через Vortex. Горячая перезагрузка подхватит новые файлы после развёртывания. Во время кооперативной сессии мод дождётся её окончания.</text>
+  <text key="Menu.SharingHelp">Для обмена сохранениями нужна ускоренная передача. При сравнении в лобби игроки обмениваются списками кодовых модов.</text>
+  <text key="Menu.SessionLogSharing">Если включена отправка отчётов, после обрыва клиент может передать журнал сессии при повторном подключении к тому же хосту.</text>
   <text key="Menu.Tab.Updates">Обновления</text>
   <text key="Menu.Fixes">Исправления игровой логики</text>
   <text key="Menu.AskSkipSpaceCombat">Предлагать пропуск космических боёв</text>
