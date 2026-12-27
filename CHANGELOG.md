@@ -1,5 +1,41 @@
 # SyncGuard changelog
 
+## 0.8.1 - 2026-12-27
+
+### Fixes
+
+- **sync:** preserve cabin navigation and synchronize host area loads
+
+### CI
+
+- **release:** verify signing and temporary draft uploads without publishing
+- **release:** sign verified builds after GitHub environment approval
+- **release:** verify all reservation rules and recover cleanly after interrupted uploads
+- **release:** reserve reviewed builds and publish verified signed drafts
+
+### Chores
+
+- sync release workflow with the merged 0.8.0 updater
+
+## 0.8.0 - 2026-12-24
+
+### Features
+
+- **updates:** install signed GitHub releases on exit and support pinned rollback
+
+### Documentation
+
+- document protected branches, licenses and issue reporting
+
+### CI
+
+- publish tagged release snapshots without pushing to main
+
+### Chores
+
+- **issues:** link downloads and use GitHub's built-in private reporting entry
+- **github:** add co-op issue forms, private reporting and review guidance
+
 ## 0.7.0 - 2026-12-24
 
 ### Features
