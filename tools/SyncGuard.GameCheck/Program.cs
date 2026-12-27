@@ -39,6 +39,7 @@ internal static partial class Program
         HostAreaLoad(mod);
         EntityReveal(mod);
         LoadAgreement(mod);
+        GitHubUpdates(mod);
         SettingsMenu(mod);
         Localization(mod);
         SpaceCombatSkip(mod);

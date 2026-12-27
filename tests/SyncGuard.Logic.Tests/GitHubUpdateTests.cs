@@ -118,13 +118,26 @@ namespace SyncGuard.Logic.Tests
             Reject<InvalidDataException>(() => UpdatePlan.Download("0.8.0", release, wrong, Key, false));
         }
 
-        public static void TestExitRechecksOptInPinAndExternalInstall()
+        public static void TestManualUpgradeAppliesOnceWithAutomaticUpdatesOff()
+        {
+            WithInstallation(dir =>
+            {
+                byte[] bytes = Signed("0.8.2");
+                var plan = UpdatePlan.Download("0.8.0", Release("0.8.2", bytes), bytes, Key, automatic: false);
+                Check.True(!plan.Pin && plan.Apply(dir, false, false), "manual upgrade can reload without auto-install");
+                Check.True(!plan.Apply(dir, false, false), "a second apply cannot replace the backup");
+                Check.Equal("0.8.2", InstallerCore.InstalledVersion(dir), "upgraded manifest");
+                Check.Equal("0.8.0", UpdateBackup.VersionAt(dir), "original backup retained");
+            });
+        }
+
+        public static void TestApplyRechecksOptInPinAndExternalInstall()
         {
             WithInstallation(dir =>
             {
                 byte[] bytes = Signed("0.9.0");
                 var plan = UpdatePlan.Download("0.8.0", Release("0.9.0", bytes), bytes, Key, true);
-                Check.True(!plan.Apply(dir, false, false) && !plan.Apply(dir, true, true), "cancelled before exit");
+                Check.True(!plan.Apply(dir, false, false) && !plan.Apply(dir, true, true), "cancelled before installation");
                 Check.Equal("0.8.0", InstallerCore.InstalledVersion(dir), "no early changes");
                 Check.True(UpdateBackup.VersionAt(dir) == null, "no backup before applying");
                 InstallerCore.Install(dir, Files("1.0.0"));
@@ -143,7 +156,7 @@ namespace SyncGuard.Logic.Tests
                 var release = Release("0.9.0", bytes);
                 var plan = UpdatePlan.Download("0.8.0", release, bytes, Key, true);
                 File.WriteAllText(Path.Combine(dir, "other.txt"), "kept");
-                Check.True(plan.Apply(dir, true, false), "install on exit");
+                Check.True(plan.Apply(dir, true, false), "apply verified upgrade");
                 Check.Equal(before, File.ReadAllText(settings), "upgrade preserves exact settings");
                 Check.True(File.ReadAllBytes(Path.Combine(dir, UpdatePackage.FileName)).SequenceEqual(bytes), "keep peer package");
                 Check.Equal("0.8.0", UpdateBackup.VersionAt(dir), "one backup");

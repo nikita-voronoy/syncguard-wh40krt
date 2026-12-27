@@ -211,7 +211,7 @@ namespace SyncGuard.Core
 
         /// <summary>
         /// Load a new version of the mod as soon as its DLL in this folder changes, without restarting the
-        /// game. Never done while in a co-op room: it then waits until the room is left.
+        /// game. A lobby can reload immediately. During play, wait for the session to end.
         /// </summary>
         public bool HotReload = true;
 

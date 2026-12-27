@@ -33,6 +33,8 @@ namespace SyncGuard.Net
         public static string? Previous { get; private set; }
         public static string? Status { get; private set; }
         public static UpdatePlan? Pending { get; private set; }
+        public static string PendingMessage => Pending != null && !Pending.Pin && HotReload.Enabled
+            ? "Updates.PendingReload" : "Updates.Pending";
         public static bool Busy => _request != null || _work != null;
         public static bool CanRestore => _started && !Busy && Pending == null;
         public static bool CanRequest => CanRestore && Time.realtimeSinceStartup >= _earliestCheck;
@@ -75,11 +77,12 @@ namespace SyncGuard.Net
             request?.Dispose();
         }
 
-        public static void Poll()
+        /// <summary>True after a reload attempt. The caller must stop running the old mod immediately.</summary>
+        public static bool Poll()
         {
             if (!_started)
             {
-                return;
+                return false;
             }
 
             if (_automatic && (!Main.Settings.CheckGitHub
@@ -88,6 +91,49 @@ namespace SyncGuard.Net
                 Cancel();
             }
 
+            if (Pending != null)
+            {
+                return TryHotReload();
+            }
+
+            PollRequests();
+            return false;
+        }
+
+        private static bool TryHotReload()
+        {
+            // Only a verified upgrade can go live. Downgrades and local restores also
+            // replace settings and must wait for normal exit, even with reload enabled.
+            UpdatePlan? plan = Pending;
+            if (plan == null || plan.Pin || SettingsMenu.SaveFailed || !HotReload.Enabled || !HotReload.Ready)
+            {
+                return false;
+            }
+
+            // Consume once before UMM can invoke Stop or a later quit callback.
+            Pending = null;
+            try
+            {
+                if (!plan.Apply(Main.ModPath, AutomaticEnabled, Main.Settings.LockVersion))
+                {
+                    Log.Info("[Update] Skipped GitHub update because the installed version or update preferences changed.");
+                    Status = "Updates.Skipped";
+                    return false;
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Error("[Update] Could not install the downloaded update", e);
+                Status = "Updates.InstallFailed";
+                HotReload.Notice(L10n.Current.Get(Status));
+                return false;
+            }
+
+            return HotReload.ReloadInstalled(plan.Version);
+        }
+
+        private static void PollRequests()
+        {
             if (_work != null)
             {
                 Action? finish = _work.Finish;
@@ -191,7 +237,7 @@ namespace SyncGuard.Net
                 data => UpdatePlan.Download(current, release, data, Key, automatic), plan =>
             {
                 Pending = plan;
-                HotReload.Notice(L10n.Current.Format("Updates.Pending", Pending.Version));
+                HotReload.Notice(L10n.Current.Format(PendingMessage, plan.Version));
             });
         }
 

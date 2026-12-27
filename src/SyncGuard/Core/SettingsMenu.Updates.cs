@@ -25,7 +25,7 @@ namespace SyncGuard.Core
             var pending = GitHubUpdates.Pending;
             if (pending != null)
             {
-                GUILayout.Label(strings.Format("Updates.Pending", pending.Version));
+                GUILayout.Label(strings.Format(GitHubUpdates.PendingMessage, pending.Version));
                 if (pending.Pin)
                 {
                     GUILayout.Label(strings.Get("Updates.PinNotice"));
@@ -55,7 +55,9 @@ namespace SyncGuard.Core
             {
                 string? version = _restore ? GitHubUpdates.Previous : _choice?.Version;
                 bool rollback = _restore || UpdatePackage.IsNewer(Main.Version, version);
-                GUILayout.Label(strings.Format(_restore ? "Updates.ConfirmRestore" : "Updates.Confirm", version));
+                string prompt = _restore ? "Updates.ConfirmRestore"
+                    : !rollback && HotReload.Enabled ? "Updates.ConfirmReload" : "Updates.Confirm";
+                GUILayout.Label(strings.Format(prompt, version));
                 if (rollback)
                 {
                     GUILayout.Label(strings.Get("Updates.PinNotice"));

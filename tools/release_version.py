@@ -134,6 +134,39 @@ def commits_since(tag: str | None, end: str = "HEAD") -> tuple[str | None, list[
     return tag, commits
 
 
+def installation_notes(version: str) -> list[str]:
+    # CI compares regenerated notes byte for byte with the reserved candidate.
+    if tuple(map(int, version.split("."))) < (0, 8, 2):
+        return [
+            f"1. Download `SyncGuard-{version}-Setup.exe` (Windows) or `SyncGuard-{version}.zip`.",
+            "2. Close the game and install the mod.",
+            "3. Install it for **every player** in the co-op session.",
+            "",
+            "Linux / Steam Deck: unpack the zip and run `sh install.sh`.",
+        ]
+
+    return [
+        "Install SyncGuard for **every player** in the co-op session. Close the game for the first install.",
+        "",
+        f"- On Windows, run `SyncGuard-{version}-Setup.exe` or unpack `SyncGuard-{version}.zip` and run `install.bat`.",
+        "- On Linux or Steam Deck, unpack the ZIP and run `sh install.sh`.",
+        "",
+        "## Updates",
+        "",
+        "If SyncGuard **0.6.3 or later** is already running, you can use **Setup or the install script** "
+        "while the game is open. With hot reload enabled, the new version loads in the lobby or outside "
+        "an active co-op session. If hot reload is off, restart the game.",
+        "",
+        "For **GitHub updates**, open **Ctrl+F10 → SyncGuard → Updates** outside a co-op room. "
+        "Check which version is currently running.",
+        "",
+        "- With **0.8.0 or 0.8.1**, quit the game normally to install the update, then restart.",
+        "- With **0.8.2 or later**, SyncGuard uses hot reload for signed upgrades when safe. "
+        "It waits for active co-op sessions and transfers to finish. If hot reload is off or unavailable, "
+        "the update installs when you quit normally. Rollbacks and backup restores always wait for exit.",
+    ]
+
+
 def release_notes(version: str, commits: list[dict]) -> str:
     sections = [
         ("feat", "Features"),
@@ -178,11 +211,7 @@ def release_notes(version: str, commits: list[dict]) -> str:
         [
             "## Installation",
             "",
-            f"1. Download `SyncGuard-{version}-Setup.exe` (Windows) or `SyncGuard-{version}.zip`.",
-            "2. Close the game and install the mod.",
-            "3. Install it for **every player** in the co-op session.",
-            "",
-            "Linux / Steam Deck: unpack the zip and run `sh install.sh`.",
+            *installation_notes(version),
             "",
             "## Support",
             "",
