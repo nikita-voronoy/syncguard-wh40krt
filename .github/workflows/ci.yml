@@ -24,8 +24,14 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
+      - name: Check C# formatting without game assemblies
+        run: dotnet format whitespace . --folder --verify-no-changes --include src/ tests/ installer/ tools/
       - name: Run game-independent tests
         run: dotnet run --project tests/SyncGuard.Logic.Tests
+      - name: Check imports, modifiers, braces and field names in the logic and tests
+        run: >-
+          dotnet format style tests/SyncGuard.Logic.Tests --no-restore --verify-no-changes
+          --severity info --diagnostics IDE0005 IDE0011 IDE0036 IDE0044 IDE0065 IDE1006
       - name: Run release version tests
         run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Check version of source and packaged mod
