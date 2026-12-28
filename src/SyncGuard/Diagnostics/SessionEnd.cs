@@ -54,7 +54,7 @@ namespace SyncGuard.Diagnostics
         private static readonly List<Ended> Waiting = new List<Ended>();
         private static readonly List<KeyValuePair<int, string>> Own = new List<KeyValuePair<int, string>>();
         private static readonly HashSet<string> ClientCauseFolders = new HashSet<string>(StringComparer.Ordinal);
-        private static readonly List<Action> MainThread = new List<Action>();
+        private static readonly MainThreadQueue MainThread = new MainThreadQueue();
 
         private static bool _playing;
         private static bool _asHost;
@@ -207,7 +207,7 @@ namespace SyncGuard.Diagnostics
         /// <summary>Twice a second, in a room or not: writes the log tails that were waiting for the log to settle.</summary>
         public static void Pump()
         {
-            DrainMainThread();
+            MainThread.Drain(e => Log.Debug("SessionEnd main-thread action failed: " + e.Message));
             if (Waiting.Count == 0)
             {
                 return;
@@ -464,10 +464,7 @@ namespace SyncGuard.Diagnostics
         {
             DeleteMarker();
             Waiting.Clear();
-            lock (MainThread)
-            {
-                MainThread.Clear();
-            }
+            MainThread.Clear();
 
             lock (ClientCauseFolders)
             {
@@ -571,10 +568,7 @@ namespace SyncGuard.Diagnostics
                 {
                     byte[]? compressedTrace = File.Exists(trace) ? TraceCodec.Compress(File.ReadAllText(trace)) : null;
                     byte[] logBytes = File.ReadAllBytes(log);
-                    lock (MainThread)
-                    {
-                        MainThread.Add(() => DeliverPending(folderPath, pending, targetHost, tick, compressedTrace, logBytes));
-                    }
+                    MainThread.Post(() => DeliverPending(folderPath, pending, targetHost, tick, compressedTrace, logBytes));
                 });
                 if (++sent >= MaxSentAtOnce)
                 {
@@ -633,33 +627,6 @@ namespace SyncGuard.Diagnostics
             }
 
             Log.Info("[Session] sent the host what this machine kept about the session that broke off: " + folderPath);
-        }
-
-        private static void DrainMainThread()
-        {
-            Action[] ready;
-            lock (MainThread)
-            {
-                if (MainThread.Count == 0)
-                {
-                    return;
-                }
-
-                ready = MainThread.ToArray();
-                MainThread.Clear();
-            }
-
-            foreach (Action action in ready)
-            {
-                try
-                {
-                    action();
-                }
-                catch (Exception e)
-                {
-                    Log.Debug("SessionEnd main-thread action failed: " + e.Message);
-                }
-            }
         }
 
         // The host's own folder for the session that started at this tick, if it kept one.

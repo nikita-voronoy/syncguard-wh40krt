@@ -53,7 +53,7 @@ namespace SyncGuard.Net
 
         private static readonly List<SaveInfo> Written = new List<SaveInfo>();
         private static readonly List<KeyValuePair<int, byte[]>> Outgoing = new List<KeyValuePair<int, byte[]>>();
-        private static readonly List<Action> MainThread = new List<Action>();
+        private static readonly MainThreadQueue MainThread = new MainThreadQueue();
         private static readonly FileAssembler Assembler = new FileAssembler(MaxSaveBytes);
         private static int _transfer = Environment.TickCount & 0xffff;
         private static int _roomEpoch;
@@ -134,22 +134,7 @@ namespace SyncGuard.Net
         /// <summary>Twice a second in a room, on the main thread.</summary>
         public static void Poll(IReadOnlyList<PlayerRef> players)
         {
-            lock (MainThread)
-            {
-                while (MainThread.Count > 0)
-                {
-                    Action work = MainThread[0];
-                    MainThread.RemoveAt(0);
-                    try
-                    {
-                        work();
-                    }
-                    catch (Exception e)
-                    {
-                        Log.Error("[" + Feature + "] ", e);
-                    }
-                }
-            }
+            MainThread.Drain(e => Log.Error("[" + Feature + "] ", e));
 
             bool playing = Offered && GameApi.IsPlaying && !OnlyOneSave();
             SaveInfo? next = null;
@@ -216,7 +201,7 @@ namespace SyncGuard.Net
                 }
                 catch (Exception e)
                 {
-                    OnMain(() => Log.Warn("[" + Feature + "] the save could not be prepared for the other players (" + e.GetType().Name + ": " + e.Message + ")."));
+                    MainThread.Post(() => Log.Warn("[" + Feature + "] the save could not be prepared for the other players (" + e.GetType().Name + ": " + e.Message + ")."));
                 }
                 finally
                 {
@@ -243,7 +228,7 @@ namespace SyncGuard.Net
                 (zip, budget) => SaveTransfer.PackShared(zip, holdings, brotli, budget), out string previews);
             List<byte[]> parts = FileCodec.Encode(0, FileKind.SharedSave, transfer, content);
 
-            OnMain(() =>
+            MainThread.Post(() =>
             {
                 if (epoch != Volatile.Read(ref _roomEpoch))
                 {
@@ -300,7 +285,7 @@ namespace SyncGuard.Net
                 }
                 catch (Exception e)
                 {
-                    OnMain(() => Log.Warn("[" + Feature + "] a save from " + sender + " could not be kept (" + e.GetType().Name + ": " + e.Message + ")."));
+                    MainThread.Post(() => Log.Warn("[" + Feature + "] a save from " + sender + " could not be kept (" + e.GetType().Name + ": " + e.Message + ")."));
                 }
             }, TaskScheduler.Default);
         }
@@ -328,7 +313,7 @@ namespace SyncGuard.Net
             string file = Path.Combine(SaveManager.SavePath, "Shared_" + FileSafe(sender) + "_" + FileSafe(kind == "quick" ? "quick_" + name : name) + ".zks");
             SharedSaveArchive.Publish(file, save);
 
-            OnMain(() =>
+            MainThread.Post(() =>
             {
                 Log.Info("[" + Feature + "] kept the save '" + name + "' of " + sender + " as '" + sender + ": " + name + "' ("
                     + (data.Length / 1024) + " KB arrived" + (stats != null ? ", " + stats.Files + " files checked against the sender's hash" : string.Empty) + ").");
@@ -435,14 +420,6 @@ namespace SyncGuard.Net
 
             result.Append('_').Append(((uint)Fnv.Hash64(text)).ToString("x8", CultureInfo.InvariantCulture));
             return result.ToString();
-        }
-
-        private static void OnMain(Action action)
-        {
-            lock (MainThread)
-            {
-                MainThread.Add(action);
-            }
         }
     }
 }
