@@ -205,7 +205,9 @@ namespace SyncGuard.Logic
         /// not here, or yields a file whose hash is not the one it names. Files handed over before such
         /// an error must be thrown away by the caller.
         /// </summary>
-        public static SaveUnpackResult Unpack(byte[] package, Func<byte[], SaveLocation?> find, ISaveCodec codec, Func<byte, ISaveCodec> codecs, Action<string, byte[]> emit)
+        public static SaveUnpackResult Unpack(
+            byte[] package, Func<byte[], SaveLocation?> find, ISaveCodec codec,
+            Func<byte, ISaveCodec> codecs, Action<string, byte[]> emit)
         {
             if (!IsPackage(package, 0, package.Length))
             {
@@ -213,11 +215,9 @@ namespace SyncGuard.Logic
             }
 
             int position = Magic.Length;
-            var payloadId = new byte[32];
-            Buffer.BlockCopy(package, position, payloadId, 0, 32);
-            position += 32;
+            byte[] payloadId = ReadHash(package, ref position);
             int count = Varint.Read(package, ref position);
-            if (count < 0 || count > SaveFormat.MaxFiles)
+            if (count > SaveFormat.MaxFiles)
             {
                 throw new InvalidDataException("the package lists too many files");
             }
@@ -226,92 +226,39 @@ namespace SyncGuard.Logic
             var cache = new SaveBase.Builder(Math.Min(count, 4096));
             for (int i = 0; i < count; i++)
             {
-                if (position > package.Length - 2)
-                {
-                    throw new InvalidDataException("the package is cut short");
-                }
-
-                EntryKind kind = (EntryKind)package[position++];
-                byte codecId = package[position++];
-                string name = SaveFormat.ReadName(package, ref position);
-                int rawSize = Varint.Read(package, ref position);
-                if (rawSize < 0 || rawSize > SaveFormat.MaxEntryBytes)
-                {
-                    throw new InvalidDataException("a file in the package names an excessive size");
-                }
-
-                byte[] hash = ReadHash(package, ref position);
-
+                var entry = new EntryHeader(package, ref position);
                 byte[] raw;
-                if (kind == EntryKind.Have)
+                switch (entry.Kind)
                 {
-                    // Nothing is packed in such a part, so nothing may be named as its packing: a package
-                    // has no byte that could change without being noticed.
-                    if (codecId != 0)
-                    {
-                        throw new InvalidDataException("the package is damaged");
-                    }
+                    case EntryKind.Have:
+                        SaveLocation held = FindHeld(entry, find);
+                        raw = held.Base.ReadRaw(held.Entry, codecs);
+                        cache.Reuse(entry.Name, entry.Hash, held);
+                        stats.Same++;
+                        break;
 
-                    SaveLocation? held = find(hash);
-                    if (held == null || held.Entry.RawSize != rawSize)
-                    {
-                        throw new InvalidDataException("'" + name + "' is not on this machine as the sender was told it is");
-                    }
+                    case EntryKind.Whole:
+                        ArraySegment<byte> packed = ReadPacked(package, ref position);
+                        raw = codecs(entry.Codec).Unpack(package, packed.Offset, packed.Count, entry.RawSize);
+                        Check(entry.Name, raw, entry.Hash);
+                        cache.Add(entry.Name, entry.RawSize, entry.Hash, entry.Codec, packed);
+                        stats.Whole++;
+                        break;
 
-                    raw = held.Base.ReadRaw(held.Entry, codecs);
-                    cache.Reuse(name, hash, held);
-                    stats.Same++;
-                }
-                else if (kind == EntryKind.Whole)
-                {
-                    int size = Varint.Read(package, ref position);
-                    if (size > package.Length - position)
-                    {
-                        throw new InvalidDataException("the package is cut short");
-                    }
+                    case EntryKind.Patch:
+                        raw = ApplyPatch(entry, package, ref position, find, codecs);
+                        Check(entry.Name, raw, entry.Hash);
+                        cache.Compress(entry.Name, raw, entry.Hash, codec);
+                        stats.Patched++;
+                        break;
 
-                    raw = codecs(codecId).Unpack(package, position, size, rawSize);
-                    Check(name, raw, hash);
-                    cache.Add(name, rawSize, hash, codecId, new ArraySegment<byte>(package, position, size));
-                    position += size;
-                    stats.Whole++;
-                }
-                else if (kind == EntryKind.Patch)
-                {
-                    byte[] source = ReadHash(package, ref position);
-                    int deltaSize = Varint.Read(package, ref position);
-                    if (deltaSize < 0 || deltaSize > SaveFormat.MaxEntryBytes)
-                    {
-                        throw new InvalidDataException("a patch in the package names an excessive size");
-                    }
-
-                    int size = Varint.Read(package, ref position);
-                    if (size > package.Length - position)
-                    {
-                        throw new InvalidDataException("the package is cut short");
-                    }
-
-                    SaveLocation? old = find(source);
-                    if (old == null)
-                    {
-                        throw new InvalidDataException("the earlier version of '" + name + "' that the package carries changes to is not on this machine");
-                    }
-
-                    byte[] delta = codecs(codecId).Unpack(package, position, size, deltaSize);
-                    position += size;
-                    raw = BlockDelta.Apply(old.Base.ReadRaw(old.Entry, codecs), delta, rawSize);
-                    Check(name, raw, hash);
-                    cache.Compress(name, raw, hash, codec);
-                    stats.Patched++;
-                }
-                else
-                {
-                    throw new InvalidDataException("the package has a part of an unknown kind");
+                    default:
+                        throw new InvalidDataException("the package has a part of an unknown kind");
                 }
 
                 stats.Files++;
                 stats.RawBytes += raw.Length;
-                emit(name, raw);
+                emit(entry.Name, raw);
             }
 
             if (position != package.Length)
@@ -326,6 +273,86 @@ namespace SyncGuard.Logic
             }
 
             return new SaveUnpackResult(baseFile, payloadId, stats);
+        }
+
+        private readonly struct EntryHeader
+        {
+            public EntryHeader(byte[] package, ref int position)
+            {
+                if (position > package.Length - 2)
+                {
+                    throw new InvalidDataException("the package is cut short");
+                }
+
+                Kind = (EntryKind)package[position++];
+                Codec = package[position++];
+                Name = SaveFormat.ReadName(package, ref position);
+                RawSize = Varint.Read(package, ref position);
+                if (RawSize > SaveFormat.MaxEntryBytes)
+                {
+                    throw new InvalidDataException("a file in the package names an excessive size");
+                }
+
+                Hash = ReadHash(package, ref position);
+            }
+
+            public EntryKind Kind { get; }
+            public byte Codec { get; }
+            public string Name { get; }
+            public int RawSize { get; }
+            public byte[] Hash { get; }
+        }
+
+        private static SaveLocation FindHeld(EntryHeader entry, Func<byte[], SaveLocation?> find)
+        {
+            // References carry no compressed data. Their reserved codec byte must be zero.
+            if (entry.Codec != 0)
+            {
+                throw new InvalidDataException("the package is damaged");
+            }
+
+            SaveLocation? held = find(entry.Hash);
+            if (held == null || held.Entry.RawSize != entry.RawSize)
+            {
+                throw new InvalidDataException("'" + entry.Name + "' is not on this machine as the sender was told it is");
+            }
+
+            return held;
+        }
+
+        private static byte[] ApplyPatch(
+            EntryHeader entry, byte[] package, ref int position, Func<byte[], SaveLocation?> find, Func<byte, ISaveCodec> codecs)
+        {
+            byte[] source = ReadHash(package, ref position);
+            int deltaSize = Varint.Read(package, ref position);
+            if (deltaSize > SaveFormat.MaxEntryBytes)
+            {
+                throw new InvalidDataException("a patch in the package names an excessive size");
+            }
+
+            ArraySegment<byte> packed = ReadPacked(package, ref position);
+            SaveLocation? old = find(source);
+            if (old == null)
+            {
+                throw new InvalidDataException(
+                    "the earlier version of '" + entry.Name + "' that the package carries changes to is not on this machine");
+            }
+
+            byte[] delta = codecs(entry.Codec).Unpack(package, packed.Offset, packed.Count, deltaSize);
+            return BlockDelta.Apply(old.Base.ReadRaw(old.Entry, codecs), delta, entry.RawSize);
+        }
+
+        private static ArraySegment<byte> ReadPacked(byte[] package, ref int position)
+        {
+            int size = Varint.Read(package, ref position);
+            if (size > package.Length - position)
+            {
+                throw new InvalidDataException("the package is cut short");
+            }
+
+            var bytes = new ArraySegment<byte>(package, position, size);
+            position += size;
+            return bytes;
         }
 
         /// <summary>
