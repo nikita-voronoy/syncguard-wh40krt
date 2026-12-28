@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Kingmaker;
 using Kingmaker.EntitySystem.Persistence;
 using Kingmaker.Networking;
@@ -12,35 +11,19 @@ using UnityEngine;
 namespace SyncGuard.Recovery
 {
     /// <summary>
-    /// Brings every player back to the host's state after a desync.
-    ///
-    /// This uses the game's own mechanism and adds no protocol: the host calls
-    /// NetGame.StartGameWithoutSave(), the very call the game makes when a co-op session
-    /// starts. The game then saves the host's current state, sends it to everyone and all
-    /// players load it. Clients need nothing installed: they just follow the game's
-    /// messages. It works whatever caused the desync, including another mod.
-    ///
-    /// What it cannot do: if the cause is still there after the load (an effect that starts
-    /// anew on every load, a mod that changes game logic on one machine only), the session
-    /// drifts apart again. Automatic resync therefore stops as soon as a resync has not held
-    /// (ResyncGovernor has the rules) instead of reloading in a loop.
+    /// Saves the host's state and calls NetGame.StartGame with that save. Clients follow
+    /// the normal game messages. ResyncGovernor stops automatic retries if the cause persists.
     /// </summary>
     internal static class Resync
     {
-        private static readonly TimeSpan GiveUpAfter = TimeSpan.FromSeconds(90);
-
+        private const string CoopSaveName = "net_save_4b31b8ad92353a02";
+        private static readonly TimeSpan SaveTimeout = TimeSpan.FromSeconds(30);
         private static readonly ResyncGovernor Governor = new ResyncGovernor();
-        private static bool _requested;
-        private static bool _requestIsAutomatic;
-        private static DateTime _requestedAt;
-        private static DateTime _notBefore;
-        private static bool _patient;
-        private static DateTime _nextWaitingNote;
-        private static bool _saveListRefreshStarted;
-        private static bool _saveListRefreshed;
-        private static bool _saving;
+
+        // A rejoin can arrive while the game is still writing a previous save.
+        private static ResyncRequest? _pending;
+        private static ResyncRequest? _saving;
         private static DateTime _savingSince;
-        private static int _epoch;
 
         private static double Now => Time.realtimeSinceStartup;
 
@@ -108,9 +91,8 @@ namespace SyncGuard.Recovery
         }
 
         /// <summary>
-        /// A player who lost the connection is back after the game went on without them: everyone loads the
-        /// host's state. There is no time limit: the host's game is running, the returned player waits for
-        /// exactly this, and the moment the game can save does come.
+        /// A returning player needs the host's current state, even if the next save
+        /// has to wait for a long cutscene.
         /// </summary>
         public static void RequestAfterRejoin()
         {
@@ -120,41 +102,25 @@ namespace SyncGuard.Recovery
                 return;
             }
 
-            _requested = true;
-            _requestIsAutomatic = false;
-            _patient = true;
-            _saveListRefreshStarted = false;
-            _saveListRefreshed = false;
-            _requestedAt = DateTime.UtcNow;
-            _notBefore = _requestedAt + TimeSpan.FromSeconds(2);
-            _nextWaitingNote = _requestedAt + TimeSpan.FromSeconds(15);
+            _pending = ResyncRequest.AfterRejoin(DateTime.UtcNow);
             Log.Info("[Resync] a player is back after a broken connection: will resync at the next moment the game can save.");
         }
 
         /// <summary>Cancels any pending or in-flight resync save when another load takes over.</summary>
         public static void CancelPending()
         {
-            _epoch++;
-            _requested = false;
-            _patient = false;
-            _saving = false;
-            _saveListRefreshStarted = false;
-            _saveListRefreshed = false;
+            _pending = null;
+            _saving = null;
         }
 
-        /// <summary>Whether this machine, as the host, will resync by itself after the next serious desync.</summary>
-        public static bool WillResyncAutomatically
-        {
-            get
-            {
-                return Main.Settings.AutoResync && GameApi.IsHost && !GameApi.OnlyOneSave && Governor.WouldResync(Now);
-            }
-        }
+        private static bool AutoResyncEnabled =>
+            Main.Settings.AutoResync && GameApi.IsHost && !GameApi.OnlyOneSave;
 
-        /// <summary>Called when the game reports a serious desync. Does nothing unless the option is on and this is the host.</summary>
+        public static bool WillResyncAutomatically => AutoResyncEnabled && Governor.WouldResync(Now);
+
         public static void OnSeriousDesync(int tick)
         {
-            if (!Main.Settings.AutoResync || !GameApi.IsHost || GameApi.OnlyOneSave || _requested || _saving)
+            if (!AutoResyncEnabled || _pending != null || _saving != null)
             {
                 return;
             }
@@ -162,39 +128,79 @@ namespace SyncGuard.Recovery
             ResyncDecision decision = Governor.OnSeriousDesync(Now);
             if (decision != ResyncDecision.Resync)
             {
-                if (decision == ResyncDecision.StopDidNotHold)
-                {
-                    Log.Warn("[Resync] the desync came back within " + (int)ResyncGovernor.HoldSeconds + " s of play after an automatic resync (tick " + tick
-                        + "): its cause is still there after the load, and loading again does not help. Automatic resync is paused until"
-                        + " the session is left. See the desync reports (cause.txt) for what differs between players.");
-                    HotReload.Notice(L10n.Current.Get("Resync.DesyncReturned"));
-                }
-                else if (decision == ResyncDecision.StopTooMany)
-                {
-                    Log.Warn("[Resync] " + ResyncGovernor.MaxPerWindow + " automatic resyncs within " + (int)(ResyncGovernor.WindowSeconds / 60)
-                        + " minutes did not hold. The cause is persistent; automatic resync is paused until the session"
-                        + " is left. See the desync reports for what differs between players.");
-                }
-
-                Status = L10n.Current.Get("Resync.Paused");
+                ReportPause(decision, tick);
                 return;
             }
 
-            _requested = true;
-            _requestIsAutomatic = true;
-            _patient = false;
-            _saveListRefreshStarted = false;
-            _saveListRefreshed = false;
-            _requestedAt = DateTime.UtcNow;
-            _notBefore = DateTime.MinValue;
+            _pending = ResyncRequest.AfterDesync(DateTime.UtcNow);
             Log.Info("[Resync] serious desync at tick " + tick + ": will resync at the next moment the game can save.");
         }
 
+        private static void ReportPause(ResyncDecision decision, int tick)
+        {
+            Status = L10n.Current.Get("Resync.Paused");
+            switch (decision)
+            {
+                case ResyncDecision.StopDidNotHold:
+                    Log.Warn($"[Resync] Desync returned within {ResyncGovernor.HoldSeconds} s of play at tick {tick}. "
+                        + "Automatic resync is paused until you leave the session. See cause.txt in the desync report.");
+                    HotReload.Notice(L10n.Current.Get("Resync.DesyncReturned"));
+                    break;
+                case ResyncDecision.StopTooMany:
+                    Log.Warn($"[Resync] {ResyncGovernor.MaxPerWindow} automatic resyncs in "
+                        + $"{ResyncGovernor.WindowSeconds / 60} minutes. Paused until you leave the session. "
+                        + "See the desync reports for details.");
+                    break;
+            }
+        }
+
         /// <summary>
-        /// Runs from the mod's own update, never from inside a simulation tick or a desync
-        /// handler: starting a reload from there would pull the state out from under the game.
+        /// Run outside the simulation tick so a reload cannot replace state mid-tick.
         /// </summary>
         public static void Poll()
+        {
+            ObserveLoad();
+            if (_saving != null)
+            {
+                CheckSaveTimeout(_saving);
+                return;
+            }
+
+            ResyncRequest? request = _pending;
+            if (request == null)
+            {
+                return;
+            }
+
+            DateTime now = DateTime.UtcNow;
+            if (request.TimedOut(now))
+            {
+                CancelPending();
+                Status = L10n.Current.Get("Resync.TimedOut");
+                Log.Warn($"[Resync] abandoned: the game could not save for {ResyncRequest.TimeoutSeconds} seconds.");
+                // The game suppressed its dialog while we were expecting a resync.
+                ResyncDialog.ShowAfterAll();
+                return;
+            }
+
+            if (request.WaitingForPlayer(now) || !EnsureSaveListReady(request))
+            {
+                return;
+            }
+
+            // Refresh before checking permission. An async gap between IsSaveAllowed
+            // and SaveGame can leave the session waiting for a save the game refused.
+            if (!CanResyncNow(out string reason))
+            {
+                WaitForSave(request, reason);
+                return;
+            }
+
+            _pending = null;
+            StartSave(request);
+        }
+
+        private static void ObserveLoad()
         {
             try
             {
@@ -209,139 +215,129 @@ namespace SyncGuard.Recovery
             }
             catch (Exception)
             {
-                // The game's state cannot be asked right now; the next poll will.
+                // The next poll can retry after the mode switch.
+            }
+        }
+
+        private static void CheckSaveTimeout(ResyncRequest request)
+        {
+            if (!GameApi.InRoom || !GameApi.IsHost)
+            {
+                CancelPending();
+                return;
             }
 
-            if (_saving)
+            if (DateTime.UtcNow - _savingSince <= SaveTimeout)
+            {
+                return;
+            }
+
+            try
+            {
+                if (LoadingProcess.Instance.IsLoadingInProcess)
+                {
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                // The loading controller can be unavailable during a mode change.
+                return;
+            }
+
+            CancelPending();
+            Log.Warn("[Resync] coop save did not complete within 30 seconds; abandoning resync.");
+            if (request.Automatic)
+            {
+                ResyncDialog.ShowAfterAll();
+            }
+        }
+
+        private static bool EnsureSaveListReady(ResyncRequest request)
+        {
+            if (request.SavesReady)
+            {
+                return true;
+            }
+
+            try
             {
                 if (!GameApi.InRoom || !GameApi.IsHost)
                 {
                     CancelPending();
-                    return;
+                    return false;
                 }
 
-                try
+                SaveManager saves = Game.Instance.SaveManager;
+                if (request.TryBeginRefresh())
                 {
-                    if (DateTime.UtcNow - _savingSince > TimeSpan.FromSeconds(30) && !LoadingProcess.Instance.IsLoadingInProcess)
-                    {
-                        bool wasAuto = _requestIsAutomatic;
-                        CancelPending();
-                        Log.Warn("[Resync] coop save did not complete within 30 seconds; abandoning resync.");
-                        if (wasAuto)
-                        {
-                            ResyncDialog.ShowAfterAll();
-                        }
-                    }
+                    saves.UpdateSaveListAsync();
                 }
-                catch (Exception)
+
+                if (!saves.AreSavesUpToDate)
                 {
+                    Status = L10n.Current.Get("Resync.RefreshingSaves");
+                    return false;
                 }
 
-                return;
+                request.FinishRefresh();
+                return true;
             }
-
-            if (!_requested)
+            catch (Exception)
             {
-                return;
+                // SaveManager can disappear during a load. Check again on the next poll.
+                return false;
             }
+        }
 
-            if (!_patient && DateTime.UtcNow - _requestedAt > GiveUpAfter)
+        private static void WaitForSave(ResyncRequest request, string reason)
+        {
+            Status = L10n.Current.Format("Resync.Waiting", reason);
+            if (!GameApi.InRoom || !GameApi.IsHost || GameApi.OnlyOneSave)
             {
-                bool wasAuto = _requestIsAutomatic;
                 CancelPending();
-                Status = L10n.Current.Get("Resync.TimedOut");
-                Log.Warn("[Resync] abandoned: the game could not save for " + (int)GiveUpAfter.TotalSeconds + " seconds.");
-                if (wasAuto)
-                {
-                    // The game's dialog was left out because this resync was coming. It did not come.
-                    ResyncDialog.ShowAfterAll();
-                }
-
-                return;
             }
-
-            if (DateTime.UtcNow < _notBefore)
+            else if (request.TakeWaitingNotice(DateTime.UtcNow))
             {
-                return;
+                Log.Info("[Resync] still waiting to bring the returned player back in. " + reason);
             }
+        }
 
-            // Refresh the save list asynchronously BEFORE checking CanResyncNow + calling Game.SaveGame, so
-            // there is zero async gap between IsSaveAllowed(Coop) and Game.SaveGame (avoiding the game's own
-            // UploadAndStartLoadingState.CreateSave TOCTOU deadlock when IsSaveAllowed flips during await).
-            if (!_saveListRefreshed)
+        private static SaveInfo CoopSave(SaveManager saves)
+        {
+            foreach (SaveInfo existing in saves)
             {
-                try
+                if (SaveManager.IsCoopSave(existing))
                 {
-                    if (!GameApi.InRoom || !GameApi.IsHost)
-                    {
-                        CancelPending();
-                        return;
-                    }
-
-                    SaveManager sm = Game.Instance.SaveManager;
-                    if (!_saveListRefreshStarted)
-                    {
-                        _saveListRefreshStarted = true;
-                        sm.UpdateSaveListAsync();
-                    }
-
-                    if (!sm.AreSavesUpToDate)
-                    {
-                        Status = L10n.Current.Get("Resync.RefreshingSaves");
-                        return;
-                    }
-
-                    _saveListRefreshed = true;
-                }
-                catch (Exception)
-                {
-                    return;
+                    return existing;
                 }
             }
 
-            if (!CanResyncNow(out string reason))
-            {
-                Status = L10n.Current.Format("Resync.Waiting", reason);
-                if (!GameApi.InRoom || !GameApi.IsHost || GameApi.OnlyOneSave)
-                {
-                    CancelPending(); // nothing to wait for
-                }
-                else if (_patient && DateTime.UtcNow >= _nextWaitingNote)
-                {
-                    _nextWaitingNote = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-                    Log.Info("[Resync] still waiting to bring the returned player back in. " + reason);
-                }
+            return saves.CreateNewSave(CoopSaveName);
+        }
 
-                return;
-            }
-
-            bool automatic = _requestIsAutomatic;
-            _requested = false;
+        private static void StartSave(ResyncRequest request)
+        {
+            bool automatic = request.Automatic;
             try
             {
-                SaveManager saveManager = Game.Instance.SaveManager;
-                SaveInfo? saveInfo = null;
-                foreach (SaveInfo existing in saveManager)
-                {
-                    if (SaveManager.IsCoopSave(existing))
-                    {
-                        saveInfo = existing;
-                        break;
-                    }
-                }
-
-                saveInfo ??= saveManager.CreateNewSave("net_save_4b31b8ad92353a02");
+                SaveInfo saveInfo = CoopSave(Game.Instance.SaveManager);
                 saveInfo.Type = SaveInfo.SaveType.Coop;
                 SaveInfoKey key = (SaveInfoKey)saveInfo;
-                int epoch = ++_epoch;
-                _saving = true;
+                _saving = request;
                 _savingSince = DateTime.UtcNow;
 
-                Game.Instance.SaveGame(saveInfo, () => OnSaveReady(epoch, key, automatic));
-                if (_saving && !LoadingProcess.Instance.IsLoadingInProcess)
+                Game.Instance.SaveGame(saveInfo, () => OnSaveReady(request, key));
+                if (!ReferenceEquals(_saving, request))
+                {
+                    // A synchronous callback already set the final status.
+                    return;
+                }
+
+                if (!LoadingProcess.Instance.IsLoadingInProcess)
                 {
                     // SaveGame rejected the save synchronously without starting SaveRoutine.
-                    _saving = false;
+                    _saving = null;
                     Status = L10n.Current.Get("Resync.SaveDeclined");
                     Log.Warn("[Resync] SaveGame declined synchronously at tick " + GameApi.CurrentTick + ".");
                     if (automatic)
@@ -357,7 +353,7 @@ namespace SyncGuard.Recovery
             }
             catch (Exception e)
             {
-                _saving = false;
+                _saving = null;
                 Status = L10n.Current.Format("Resync.Failed", e.Message);
                 Log.Error("[Resync] failed to start", e);
                 if (automatic)
@@ -367,14 +363,16 @@ namespace SyncGuard.Recovery
             }
         }
 
-        private static void OnSaveReady(int epoch, SaveInfoKey key, bool automatic)
+        private static void OnSaveReady(ResyncRequest request, SaveInfoKey key)
         {
-            if (epoch != _epoch)
+            // A later load or cancellation invalidates callbacks from an older save.
+            if (!ReferenceEquals(_saving, request))
             {
                 return;
             }
 
-            _saving = false;
+            bool automatic = request.Automatic;
+            _saving = null;
             try
             {
                 if (!GameApi.InRoom || !GameApi.IsHost || !GameApi.OthersConnected)
