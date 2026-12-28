@@ -9,9 +9,13 @@ namespace SyncGuard.Logic
     /// <summary>Builds a package from a payload and takes a payload out of a package.</summary>
     public static class SaveExchange
     {
-        private const byte KindWhole = 0;
-        private const byte KindHave = 1;
-        private const byte KindPatch = 2;
+        // Wire values in version 2 of the save package.
+        private enum EntryKind : byte
+        {
+            Whole = 0,
+            Have = 1,
+            Patch = 2,
+        }
 
         // The fifth byte is the format's version. 1 was the format of 0.6.6, which named one base.
         private static readonly byte[] Magic = { (byte)'S', (byte)'G', (byte)'S', (byte)'P', 2 };
@@ -62,11 +66,12 @@ namespace SyncGuard.Logic
         /// goes whole.
         /// </summary>
         public static SavePackResult Pack(
-            IEnumerable<KeyValuePair<string, byte[]>> files, IList<SaveBase> here, ICollection<byte[]>? there, ISaveCodec codec, Func<byte, ISaveCodec> codecs)
+            IEnumerable<KeyValuePair<string, byte[]>> files, IList<SaveBase> here, ICollection<byte[]>? there,
+            ISaveCodec codec, Func<byte, ISaveCodec> codecs)
         {
             var stats = new SaveExchangeStats();
             Func<byte[], SaveLocation?> find = Finder(here);
-            var body = new MemoryStream();
+            using var body = new MemoryStream();
             var cache = new SaveBase.Builder();
             foreach (KeyValuePair<string, byte[]> file in files)
             {
@@ -76,22 +81,22 @@ namespace SyncGuard.Logic
                 stats.Files++;
                 stats.RawBytes += raw.Length;
 
-                // What this machine keeps of the payload: the packed bytes it already has, or new ones.
+                // Store the whole file locally, even when the receiver needs only a reference.
                 SaveLocation? kept = find(hash);
+                bool cached = kept != null && kept.Entry.RawSize == raw.Length;
                 byte[]? whole = null;
-                if (kept != null && kept.Entry.RawSize == raw.Length)
+                if (cached)
                 {
-                    cache.Reuse(name, hash, kept);
+                    cache.Reuse(name, hash, kept!);
                 }
                 else
                 {
-                    kept = null;
                     whole = cache.Compress(name, raw, hash, codec);
                 }
 
                 if (there != null && there.Contains(hash))
                 {
-                    if (kept != null)
+                    if (cached)
                     {
                         stats.Same++;
                     }
@@ -100,62 +105,31 @@ namespace SyncGuard.Logic
                         stats.SameElsewhere++;
                     }
 
-                    WriteEntryHead(body, KindHave, 0, name, raw.Length, hash);
+                    WriteEntryHead(body, EntryKind.Have, 0, name, raw.Length, hash);
                     continue;
                 }
 
+                // The local cache may use a codec that this receiver cannot read.
                 whole ??= codec.Pack(raw, 0, raw.Length);
-
-                // An earlier version of the file that both sides hold: the file of the same name, in the
-                // base most like this payload that has one the receiver holds too.
-                byte[]? patch = null;
-                int patchRawSize = 0;
-                byte[]? source = null;
-                if (there != null)
-                {
-                    foreach (SaveBase stored in here)
-                    {
-                        if (!stored.TryFind(name, out SaveEntryInfo? old) || !there.Contains(old!.Hash))
-                        {
-                            continue;
-                        }
-
-                        byte[] delta = BlockDelta.Make(stored.ReadRaw(old, codecs), raw);
-                        if (delta.Length < raw.Length)
-                        {
-                            byte[] candidate = codec.Pack(delta, 0, delta.Length);
-                            if (candidate.Length < whole.Length)
-                            {
-                                patch = candidate;
-                                patchRawSize = delta.Length;
-                                source = old.Hash;
-                            }
-                        }
-
-                        break;
-                    }
-                }
-
-                if (patch != null)
+                SaveLocation? previous = SharedVersion(name, here, there);
+                if (SmallerPatch(previous, raw, whole.Length, codec, codecs) is { } patch)
                 {
                     stats.Patched++;
-                    WriteEntryHead(body, KindPatch, codec.Id, name, raw.Length, hash);
-                    body.Write(source!, 0, 32);
-                    Varint.Write(body, patchRawSize);
-                    Varint.Write(body, patch.Length);
-                    body.Write(patch, 0, patch.Length);
+                    WriteEntryHead(body, EntryKind.Patch, codec.Id, name, raw.Length, hash);
+                    body.Write(patch.Source, 0, 32);
+                    Varint.Write(body, patch.RawSize);
+                    WritePacked(body, patch.Bytes);
                 }
                 else
                 {
                     stats.Whole++;
-                    WriteEntryHead(body, KindWhole, codec.Id, name, raw.Length, hash);
-                    Varint.Write(body, whole.Length);
-                    body.Write(whole, 0, whole.Length);
+                    WriteEntryHead(body, EntryKind.Whole, codec.Id, name, raw.Length, hash);
+                    WritePacked(body, whole);
                 }
             }
 
             byte[] baseFile = cache.Write(out byte[] payloadId);
-            var package = new MemoryStream();
+            using var package = new MemoryStream();
             package.Write(Magic, 0, Magic.Length);
             package.Write(payloadId, 0, 32);
             Varint.Write(package, stats.Files);
@@ -163,6 +137,50 @@ namespace SyncGuard.Logic
             byte[] result = package.ToArray();
             stats.PackageBytes = result.Length;
             return new SavePackResult(result, baseFile, payloadId, stats);
+        }
+
+        // Bases are already ordered by likeness. Only the first shared version is tried.
+        private static SaveLocation? SharedVersion(string name, IList<SaveBase> here, ICollection<byte[]>? there)
+        {
+            if (there == null)
+            {
+                return null;
+            }
+
+            foreach (SaveBase stored in here)
+            {
+                if (stored.TryFind(name, out SaveEntryInfo? old) && old != null && there.Contains(old.Hash))
+                {
+                    return new SaveLocation(stored, old);
+                }
+            }
+
+            return null;
+        }
+
+        private static (byte[] Source, int RawSize, byte[] Bytes)? SmallerPatch(
+            SaveLocation? previous, byte[] raw, int wholeSize, ISaveCodec codec, Func<byte, ISaveCodec> codecs)
+        {
+            if (previous == null)
+            {
+                return null;
+            }
+
+            byte[] old = previous.Base.ReadRaw(previous.Entry, codecs);
+            byte[] delta = BlockDelta.Make(old, raw);
+            if (delta.Length >= raw.Length)
+            {
+                return null;
+            }
+
+            byte[] packed = codec.Pack(delta, 0, delta.Length);
+            return packed.Length < wholeSize ? (previous.Entry.Hash, delta.Length, packed) : null;
+        }
+
+        private static void WritePacked(Stream body, byte[] bytes)
+        {
+            Varint.Write(body, bytes.Length);
+            body.Write(bytes, 0, bytes.Length);
         }
 
         /// <summary>
@@ -213,7 +231,7 @@ namespace SyncGuard.Logic
                     throw new InvalidDataException("the package is cut short");
                 }
 
-                byte kind = package[position++];
+                EntryKind kind = (EntryKind)package[position++];
                 byte codecId = package[position++];
                 string name = SaveFormat.ReadName(package, ref position);
                 int rawSize = Varint.Read(package, ref position);
@@ -225,7 +243,7 @@ namespace SyncGuard.Logic
                 byte[] hash = ReadHash(package, ref position);
 
                 byte[] raw;
-                if (kind == KindHave)
+                if (kind == EntryKind.Have)
                 {
                     // Nothing is packed in such a part, so nothing may be named as its packing: a package
                     // has no byte that could change without being noticed.
@@ -244,7 +262,7 @@ namespace SyncGuard.Logic
                     cache.Reuse(name, hash, held);
                     stats.Same++;
                 }
-                else if (kind == KindWhole)
+                else if (kind == EntryKind.Whole)
                 {
                     int size = Varint.Read(package, ref position);
                     if (size > package.Length - position)
@@ -258,7 +276,7 @@ namespace SyncGuard.Logic
                     position += size;
                     stats.Whole++;
                 }
-                else if (kind == KindPatch)
+                else if (kind == EntryKind.Patch)
                 {
                     byte[] source = ReadHash(package, ref position);
                     int deltaSize = Varint.Read(package, ref position);
@@ -342,9 +360,9 @@ namespace SyncGuard.Logic
             return ordered;
         }
 
-        private static void WriteEntryHead(Stream body, byte kind, byte codec, string name, int rawSize, byte[] hash)
+        private static void WriteEntryHead(Stream body, EntryKind kind, byte codec, string name, int rawSize, byte[] hash)
         {
-            body.WriteByte(kind);
+            body.WriteByte((byte)kind);
             body.WriteByte(codec);
             SaveFormat.WriteName(body, name);
             Varint.Write(body, rawSize);
