@@ -45,6 +45,7 @@ internal static partial class Program
         HostAreaLoad(mod);
         EntityReveal(mod);
         LoadAgreement(mod);
+        FixRegistry(mod);
         if (nexus)
         {
             NexusEdition(mod);

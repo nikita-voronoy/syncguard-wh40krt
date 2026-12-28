@@ -136,26 +136,36 @@ namespace SyncGuard.Fixes
             var text = new StringBuilder();
             foreach (Fix fix in All)
             {
-                if (fix.Local)
+                bool available = !fix.Local && offered.Contains(fix.Id);
+                bool agreed = available && commonFeatures.Contains(fix.Id);
+                if (!fix.Local)
                 {
-                    text.Append("\n  ").Append(fix.Active ? "ON  " : "off ").Append(fix.Id).Append(": ").Append(fix.Summary)
-                        .Append(fix.Active ? " (this machine only, needs no agreement)"
-                            : !fix.Installed ? " (not available in this game version)" : " (switched off in the settings)");
-                    continue;
+                    Apply(fix, agreed);
                 }
 
-                bool active = offered.Contains(fix.Id) && commonFeatures.Contains(fix.Id);
-                Apply(fix, active);
-                text.Append("\n  ").Append(active ? "ON  " : "off ").Append(fix.Id).Append(": ").Append(fix.Summary);
-                if (!active)
-                {
-                    text.Append(!fix.Installed ? " (not available in this game version)"
-                        : !offered.Contains(fix.Id) ? " (switched off in the settings)"
-                        : " (not every player has it)");
-                }
+                text.Append("\n  ").Append(fix.Active ? "ON  " : "off ").Append(fix.Id)
+                    .Append(": ").Append(fix.Summary).Append(ExplainStatus(fix, available, agreed));
             }
 
             Log.Info("[Fixes] set for this session:" + text);
+        }
+
+        private static string ExplainStatus(Fix fix, bool available, bool agreed)
+        {
+            if (fix.Active)
+            {
+                return fix.Local ? " (this machine only, needs no agreement)" : string.Empty;
+            }
+            if (!fix.Installed)
+            {
+                return " (not available in this game version)";
+            }
+            if (agreed)
+            {
+                return " (activation failed)";
+            }
+
+            return available ? " (not every player has it)" : " (switched off in the settings)";
         }
 
         /// <summary>Deactivates everything, local repairs included: outside a co-op room the game runs unmodified.</summary>
