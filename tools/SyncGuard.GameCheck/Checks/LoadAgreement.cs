@@ -73,5 +73,20 @@ internal static partial class Program
         caps.SetValue(null, 1);
         Expect(select.Invoke(null, new object[] { 1, new[] { 1, 3 }, caps }) == null,
             "a new unmodded recipient gets the native save");
+
+        object brotli = Activator.CreateInstance(peer, 1, "1.0.0", new[] { "save.difference/2", "save.brotli/1" });
+        caps.SetValue(brotli, 1);
+        object recipients = select.Invoke(null, new object[] { 1, new[] { 1, 2 }, caps });
+        PropertyInfo allBrotli = recipients.GetType().GetProperty("AllBrotli");
+        Expect((bool)allBrotli.GetValue(recipients), "only remote actors count towards Brotli support");
+        Expect(select.Invoke(null, new object[] { 2, new[] { 1, 3 }, caps }) == null,
+            "a roster missing the sender cannot authorize a transfer");
+
+        Array mixed = Array.CreateInstance(peer, 3);
+        mixed.SetValue(modern, 0);
+        mixed.SetValue(brotli, 1);
+        mixed.SetValue(modern, 2);
+        recipients = select.Invoke(null, new object[] { 1, new[] { 1, 2, 3 }, mixed });
+        Expect(!(bool)allBrotli.GetValue(recipients), "one deflate-only receiver rules out Brotli for this save");
     }
 }
