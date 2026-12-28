@@ -52,6 +52,7 @@ internal static partial class Program
         }
         SettingsMenu(mod, nexus);
         Localization(mod);
+        RoomPlayerNames(mod);
         SpaceCombatSkip(mod);
         ProjectileLaunch(mod);
         ErrorPath(mod);
