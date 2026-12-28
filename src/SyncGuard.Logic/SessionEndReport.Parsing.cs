@@ -1,53 +1,108 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Text;
 
 namespace SyncGuard.Logic
 {
     public static partial class SessionEndReport
     {
-        // Exceptions the game logged in the minute before the session ended, by what threw.
-        private static void CountExceptions(LogFindings findings, string[] lines, double[] times, int endIndex, double endTime)
+        private const string DisconnectMarker = "OnDisconnected() cause=";
+        private const string RejoinMarker = "the connection broke (";
+        private const string StopMarker = "[NetGame.StopPlaying]";
+        private const string PlayerLeftMarker = "[OnPlayerLeftRoom]";
+
+        private static List<int> ScanMarkers(LogLine[] lines, LogFindings findings)
+        {
+            var markers = new List<int>();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Text;
+                if (i < 3 && line.StartsWith(HeaderPrefix, StringComparison.Ordinal))
+                {
+                    findings.PreviousRun = line.IndexOf(" previous-run=1", StringComparison.Ordinal) >= 0;
+                    findings.EndedAtTick = Number(line, " ended=");
+                    continue;
+                }
+
+                if (lines[i].Time >= 0)
+                {
+                    findings.LastTime = lines[i].Clock;
+                }
+
+                bool crash = IsCrash(line);
+                findings.Crashed |= crash;
+                if (crash || IsEndLine(line) || IsSessionEvent(line))
+                {
+                    markers.Add(i);
+                }
+            }
+
+            return markers;
+        }
+
+        private static bool IsCrash(string line) =>
+            line.IndexOf("Crash!!!", StringComparison.Ordinal) >= 0
+            || line.IndexOf("OUTPUTTING STACK TRACE", StringComparison.Ordinal) >= 0
+            || line.IndexOf("Caught fatal signal", StringComparison.Ordinal) >= 0;
+
+        private static bool IsSessionEvent(string line) =>
+            line.IndexOf("[Stall]", StringComparison.Ordinal) >= 0
+            || line.IndexOf("[Desync] SERIOUS", StringComparison.Ordinal) >= 0
+            || line.IndexOf("[Desync] POTENTIAL", StringComparison.Ordinal) >= 0
+            || line.IndexOf("Left the room.", StringComparison.Ordinal) >= 0;
+
+        private static bool IsEndLine(string line) =>
+            line.IndexOf(DisconnectMarker, StringComparison.Ordinal) >= 0
+            || line.IndexOf(RejoinMarker, StringComparison.Ordinal) >= 0
+            || line.IndexOf(StopMarker, StringComparison.Ordinal) >= 0
+            || line.IndexOf(PlayerLeftMarker, StringComparison.Ordinal) >= 0;
+
+        private static void RecordMarker(LogFindings findings, string line)
+        {
+            string display = Shorten(line);
+            findings.Lines.Add(display);
+
+            // Prefer the network callback over a hint logged during a rejoin attempt.
+            findings.DisconnectCause = WordAfter(line, DisconnectMarker)
+                ?? findings.DisconnectCause
+                ?? WordAfter(line, RejoinMarker);
+            if (line.IndexOf(StopMarker, StringComparison.Ordinal) >= 0)
+            {
+                // The first stop explains the break. Later stops can just be cleanup.
+                findings.StopReason ??= WordAfter(line, "reason=");
+            }
+
+            findings.PlayerLeft |= line.IndexOf(PlayerLeftMarker, StringComparison.Ordinal) >= 0;
+            if (line.IndexOf("[Stall]", StringComparison.Ordinal) >= 0 && line.IndexOf("while loading", StringComparison.Ordinal) < 0)
+            {
+                double seconds = Seconds(line);
+                if (seconds > findings.LongestStall)
+                {
+                    findings.LongestStall = seconds;
+                    findings.StallLine = display;
+                }
+            }
+        }
+
+        // Count only exceptions from the minute leading up to the end.
+        private static void CountExceptions(LogFindings findings, LogLine[] lines, SessionWindow window)
         {
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-            int limit = endIndex >= 0 ? endIndex : lines.Length;
+            int limit = window.First >= 0 ? window.First : lines.Length;
             for (int i = 0; i < limit; i++)
             {
-                if (lines[i].IndexOf("][Exception]:", StringComparison.Ordinal) < 0)
+                LogLine line = lines[i];
+                if (line.Text.IndexOf("][Exception]:", StringComparison.Ordinal) < 0)
                 {
                     continue;
                 }
 
-                if (endTime >= 0 && times[i] >= 0 && Earlier(times[i], endTime) > MinuteSeconds)
+                if (window.ReferenceTime >= 0 && line.Time >= 0 && Earlier(line.Time, window.ReferenceTime) > MinuteSeconds)
                 {
                     continue;
                 }
 
-                string what = string.Empty;
-                string where = string.Empty;
-                for (int j = i + 1; j < lines.Length && j <= i + 6; j++)
-                {
-                    string next = lines[j].Trim();
-                    if (next.Length == 0)
-                    {
-                        continue;
-                    }
-
-                    if (next.StartsWith("at ", StringComparison.Ordinal))
-                    {
-                        int cut = next.IndexOf('(');
-                        where = cut > 3 ? next.Substring(3, cut - 3).Trim() : next.Substring(3);
-                        break;
-                    }
-
-                    if (what.Length == 0 && next[0] != '[')
-                    {
-                        what = next.Length > 90 ? next.Substring(0, 90) : next;
-                    }
-                }
-
-                string key = (what.Length > 0 ? what : "?") + (where.Length > 0 ? " @ " + where : string.Empty);
+                string key = ExceptionKey(lines, i);
                 counts[key] = counts.TryGetValue(key, out int seen) ? seen + 1 : 1;
                 findings.ExceptionCount++;
             }
@@ -62,12 +117,32 @@ namespace SyncGuard.Logic
             findings.Exceptions = kinds;
         }
 
-        private static bool IsEndLine(string line)
+        private static string ExceptionKey(LogLine[] lines, int index)
         {
-            return line.IndexOf("OnDisconnected() cause=", StringComparison.Ordinal) >= 0
-                || line.IndexOf("the connection broke (", StringComparison.Ordinal) >= 0
-                || line.IndexOf("[NetGame.StopPlaying]", StringComparison.Ordinal) >= 0
-                || line.IndexOf("[OnPlayerLeftRoom]", StringComparison.Ordinal) >= 0;
+            string what = string.Empty;
+            string where = string.Empty;
+            for (int i = index + 1; i < lines.Length && i <= index + 6; i++)
+            {
+                string next = lines[i].Text.Trim();
+                if (next.Length == 0)
+                {
+                    continue;
+                }
+
+                if (next.StartsWith("at ", StringComparison.Ordinal))
+                {
+                    int cut = next.IndexOf('(');
+                    where = cut > 3 ? next.Substring(3, cut - 3).Trim() : next.Substring(3);
+                    break;
+                }
+
+                if (what.Length == 0 && next[0] != '[')
+                {
+                    what = next.Length > 90 ? next.Substring(0, 90) : next;
+                }
+            }
+
+            return (what.Length > 0 ? what : "?") + (where.Length > 0 ? " @ " + where : string.Empty);
         }
 
         // "[17.11.2026 04:46:46:626 - Net][Message]: ..." -> seconds since midnight, or -1 for a line without a time.
@@ -111,11 +186,6 @@ namespace SyncGuard.Logic
             return difference;
         }
 
-        private static string? Clock(string line)
-        {
-            return TimeOf(line) < 0 ? null : line.Substring(12, 8);
-        }
-
         // "[17.11.2026 04:46:46:626 - Net][Message]: text" -> "04:46:46:626  [Net] text", cut to a readable length.
         private static string Shorten(string line)
         {
@@ -133,8 +203,15 @@ namespace SyncGuard.Logic
             return text.Length > 220 ? text.Substring(0, 220) + "..." : text;
         }
 
-        private static string Word(string line, int start)
+        private static string? WordAfter(string line, string marker)
         {
+            int at = line.IndexOf(marker, StringComparison.Ordinal);
+            if (at < 0)
+            {
+                return null;
+            }
+
+            int start = at + marker.Length;
             int end = start;
             while (end < line.Length && (char.IsLetterOrDigit(line[end]) || line[end] == '_'))
             {
