@@ -199,8 +199,23 @@ namespace SyncGuard.Diagnostics
             }
 
             long started = Stopwatch.GetTimestamp();
+            DesyncIncident incident = CaptureIncident(serious, ref state, meta);
+            Incidents.Record(incident);
+            Share(incident.Digest);
+            Collector.ScheduleSendToHost(tick, incident.Folder);
+            if (serious)
+            {
+                Resync.OnSeriousDesync(tick);
+            }
 
-            // Before anything else here runs: the journal must end where the game noticed.
+            Incidents.ComparePending(incident);
+            RecordReportCost(started);
+        }
+
+        private static DesyncIncident CaptureIncident(bool serious, ref HashableState state, DesyncMeta meta)
+        {
+            // Snapshot first. The journal must end where the game noticed the divergence.
+            int tick = meta.Tick;
             TraceJournal? journal = Recorder.SnapshotForIncident(tick, LocalName(), force: serious);
             var lines = new List<string>
             {
@@ -219,9 +234,10 @@ namespace SyncGuard.Diagnostics
                 lines.Add("Report folder: " + folder);
                 if (journal != null)
                 {
-                    CauseFinder.SaveOwn(folder, journal, GameApi.IsHost, pack: !GameApi.IsHost);
+                    bool isHost = GameApi.IsHost;
+                    CauseFinder.SaveOwn(folder, journal, isHost, pack: !isHost);
                     lines.Add("Event journal: " + journal.Events.Count + " events, ticks " + journal.From + ".." + journal.Until
-                        + (GameApi.IsHost ? "; the cause is worked out when the client's journal arrives (cause.txt)."
+                        + (isHost ? "; the cause is worked out when the client's journal arrives (cause.txt)."
                             : "; it goes to the host, who works out the cause (cause.txt)."));
                 }
 
@@ -238,21 +254,16 @@ namespace SyncGuard.Diagnostics
             Log.Warn("[Desync] " + string.Join("\n  ", lines));
             LastSummary = string.Join("\n", lines);
 
-            var incident = new DesyncIncident(digest, folder);
-            Incidents.Record(incident);
-            Share(digest);
-            Collector.ScheduleSendToHost(tick, folder);
-            if (serious)
-            {
-                Resync.OnSeriousDesync(tick);
-            }
+            return new DesyncIncident(digest, folder);
+        }
 
-            Incidents.ComparePending(incident);
-
-            // The game stood still for this long while the report was written: once per desync, and said out loud.
+        private static void RecordReportCost(long started)
+        {
             long spent = Stopwatch.GetTimestamp() - started;
             Perf.Desync(spent);
-            Log.Info("[Desync] writing this report held the game for " + (spent * 1000.0 / Stopwatch.Frequency).ToString("0", CultureInfo.InvariantCulture) + " ms.");
+            double milliseconds = spent * 1000.0 / Stopwatch.Frequency;
+            Log.Info("[Desync] writing this report held the game for "
+                + milliseconds.ToString("0", CultureInfo.InvariantCulture) + " ms.");
         }
 
         private static string LocalName()
