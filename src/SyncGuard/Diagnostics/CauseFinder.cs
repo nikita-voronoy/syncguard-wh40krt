@@ -132,14 +132,7 @@ namespace SyncGuard.Diagnostics
         {
             string clientPath = Path.Combine(folder, "from_" + ReportWriter.SafeName(senderName) + "_trace.txt");
             var strings = L10n.Current;
-            string hostName = strings.Get("Report.Host");
-            foreach (PlayerRef player in SessionWatcher.Snapshot)
-            {
-                if (player.IsLocal)
-                {
-                    hostName = player.Display;
-                }
-            }
+            string hostName = SessionWatcher.LocalDisplayName() ?? strings.Get(ReportText.Host);
 
             Run(() => Say(Compare(folder, clientPath, packed, hostName, senderName, tick, strings)));
             return clientPath;

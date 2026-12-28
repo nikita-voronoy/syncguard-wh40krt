@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Text;
 using Kingmaker;
 using Kingmaker.EntitySystem;
-using Kingmaker.EntitySystem.Entities;
 using Kingmaker.EntitySystem.Stats;
 using Kingmaker.Mechanics.Entities;
 using Kingmaker.UnitLogic.Buffs;

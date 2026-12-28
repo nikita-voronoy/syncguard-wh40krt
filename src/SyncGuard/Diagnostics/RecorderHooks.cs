@@ -136,36 +136,63 @@ namespace SyncGuard.Diagnostics
                 return;
             }
 
-            int count = 0;
             if (!TickScope.Install())
             {
                 Log.Warn("[" + Feature + "] the game's update could not be followed; the event recorder stays off.");
                 return;
             }
 
-            count += Ok(SafePatcher.Postfix(Feature, Target(typeof(Rand), nameof(Rand.Get), Type.EmptyTypes), Mine(nameof(AfterDraw))));
-            count += Ok(SafePatcher.PrefixAndFinalizer(Feature, Target(typeof(Uuid), nameof(Uuid.CreateGuid), Type.EmptyTypes), Mine(nameof(BeforeGuid)), Mine(nameof(FinallyGuid))));
-            count += Ok(SafePatcher.Postfix(Feature, Target(typeof(Uuid), nameof(Uuid.CreateGuid), Type.EmptyTypes), Mine(nameof(AfterGuid))));
-            count += Ok(SafePatcher.PrefixAndFinalizer(Feature, Target(typeof(EntityFact), nameof(EntityFact.Attach), typeof(EntityFactsManager)), Mine(nameof(BeforeAttach)), Mine(nameof(AfterAttach))));
-            count += Ok(SafePatcher.Prefix(Feature, Target(typeof(EntityFact), nameof(EntityFact.Detach), Type.EmptyTypes), Mine(nameof(BeforeDetach))));
-            count += Ok(SafePatcher.Postfix(Feature, Target(typeof(ModifiableValue), "AddModifier", typeof(ModifiableValue.Modifier)), Mine(nameof(AfterAddModifier))));
-            count += Ok(SafePatcher.Prefix(Feature, Target(typeof(ModifiableValue), "PrepareForRemoval", typeof(ModifiableValue.Modifier)), Mine(nameof(BeforeRemoveModifier))));
-            count += Ok(SafePatcher.Postfix(Feature, Target(typeof(SceneEntitiesState), nameof(SceneEntitiesState.AddEntityData), typeof(Entity)), Mine(nameof(AfterAddEntity))));
-            count += Ok(SafePatcher.Postfix(Feature, Target(typeof(SceneEntitiesState), nameof(SceneEntitiesState.RemoveEntityData), typeof(Entity)), Mine(nameof(AfterRemoveEntity))));
-            count += Ok(SafePatcher.Prefix(Feature, Target(typeof(GameCommand), nameof(GameCommand.Execute), Type.EmptyTypes), Mine(nameof(BeforeCommand))));
+            int count = InstallPatches();
+            if (SubscribeToRules())
+            {
+                count++;
+            }
+
+            Installed = count;
+        }
+
+        private static int InstallPatches()
+        {
+            int count = Postfix(Target(typeof(Rand), nameof(Rand.Get)), nameof(AfterDraw));
+
+            // Count the ID once while suppressing its individual random draws.
+            // Leave the draw scope even if game code throws.
+            MethodBase? createGuid = Target(typeof(Uuid), nameof(Uuid.CreateGuid));
+            count += PrefixAndFinalizer(createGuid, nameof(BeforeGuid), nameof(FinallyGuid));
+            count += Postfix(createGuid, nameof(AfterGuid));
+
+            MethodBase? attach = Target(typeof(EntityFact), nameof(EntityFact.Attach), typeof(EntityFactsManager));
+            count += PrefixAndFinalizer(attach, nameof(BeforeAttach), nameof(AfterAttach));
+            count += Prefix(Target(typeof(EntityFact), nameof(EntityFact.Detach)), nameof(BeforeDetach));
+
+            Type modifier = typeof(ModifiableValue.Modifier);
+            count += Postfix(Target(typeof(ModifiableValue), "AddModifier", modifier), nameof(AfterAddModifier));
+            count += Prefix(Target(typeof(ModifiableValue), "PrepareForRemoval", modifier), nameof(BeforeRemoveModifier));
+
+            count += Postfix(
+                Target(typeof(SceneEntitiesState), nameof(SceneEntitiesState.AddEntityData), typeof(Entity)),
+                nameof(AfterAddEntity));
+            count += Postfix(
+                Target(typeof(SceneEntitiesState), nameof(SceneEntitiesState.RemoveEntityData), typeof(Entity)),
+                nameof(AfterRemoveEntity));
+            count += Prefix(Target(typeof(GameCommand), nameof(GameCommand.Execute)), nameof(BeforeCommand));
+            return count;
+        }
+
+        private static bool SubscribeToRules()
+        {
             try
             {
                 _rules = new RuleListener();
                 EventBus.Subscribe(_rules);
-                count++;
+                return true;
             }
             catch (Exception e)
             {
                 _rules = null;
                 Log.Error("[" + Feature + "] could not listen to the game's rules", e);
+                return false;
             }
-
-            Installed = count;
         }
 
         public static void Uninstall()
@@ -279,12 +306,16 @@ namespace SyncGuard.Diagnostics
             return Numbers[index] ??= value.ToString(CultureInfo.InvariantCulture);
         }
 
-        private static int Ok(bool applied)
-        {
-            return applied ? 1 : 0;
-        }
+        private static int Prefix(MethodBase? target, string hook) =>
+            SafePatcher.Prefix(Feature, target, Mine(hook)) ? 1 : 0;
 
-        // The method with exactly these parameters, or null: a missing or changed method costs one listening point.
+        private static int Postfix(MethodBase? target, string hook) =>
+            SafePatcher.Postfix(Feature, target, Mine(hook)) ? 1 : 0;
+
+        private static int PrefixAndFinalizer(MethodBase? target, string before, string finallyHook) =>
+            SafePatcher.PrefixAndFinalizer(Feature, target, Mine(before), Mine(finallyHook)) ? 1 : 0;
+
+        // An omitted params array selects the parameterless overload.
         private static MethodBase? Target(Type type, string name, params Type[] parameters)
         {
             try

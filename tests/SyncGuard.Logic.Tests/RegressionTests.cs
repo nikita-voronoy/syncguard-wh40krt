@@ -179,14 +179,20 @@ namespace SyncGuard.Logic.Tests
             // Earliest suspect at tick 101 HAS a call stack (Site = 1); 55 subsequent suspects have Site = 0.
             clientEvents.Add(new TraceEvent
             {
-                Tick = 101, Kind = TraceKind.ModAdd, Flags = TraceFlags.None, Site = 1,
+                Tick = 101,
+                Kind = TraceKind.ModAdd,
+                Flags = TraceFlags.None,
+                Site = 1,
                 Text = "UnitEntity[Hero]#11111111 HitChance -30 None <- ForeignMod",
             });
             for (int i = 0; i < 55; i++)
             {
                 clientEvents.Add(new TraceEvent
                 {
-                    Tick = 102 + i, Kind = TraceKind.ModAdd, Flags = TraceFlags.None, Site = 0,
+                    Tick = 102 + i,
+                    Kind = TraceKind.ModAdd,
+                    Flags = TraceFlags.None,
+                    Site = 0,
                     Text = "UnitEntity[Other]#22222222 Speed 1 None <- Noise" + i,
                 });
             }

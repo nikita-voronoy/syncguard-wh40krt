@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Installation order. Shared fixes need peer agreement. Local repairs run on this machine only. -->
+<fixes>
+  <shared type="FrameIsolationFix" setting="FixFrameIsolation">
+    random draws by frame-driven code no longer touch synchronized streams
+  </shared>
+  <shared type="LoadingScreenRngFix" setting="FixLoadingScreen">
+    the loading screen no longer draws from a synchronized stream
+  </shared>
+  <shared type="VisualStreamsMaskFix" setting="FixVisualStreams">
+    purely visual random streams are left out of the state hash
+  </shared>
+  <shared type="MapHighlightHashFix" setting="FixMapHighlightHash">
+    whether a map object already flashed its reveal highlight outline is left out of the state hash
+  </shared>
+  <shared type="ProjectileLocatorFix" setting="FixProjectiles">
+    starship hull visuals cannot shift the shared projectile stream, unit and point launches stay native
+  </shared>
+  <shared type="FrustumBoundsFix" setting="FixFrustumBounds">
+    whether a unit is on screen no longer depends on its loaded model
+  </shared>
+  <shared type="DeathVisualsFix" setting="FixDeathVisuals">
+    showing a unit's death no longer changes its synchronized state or random streams
+  </shared>
+  <shared type="AnimationStartFix" setting="FixAnimationStart">
+    starting unit animations no longer moves the units' own random streams
+  </shared>
+  <shared type="IdleVariantsFix" setting="FixIdleVariants">
+    idle animations that a unit plays when it stands about no longer draw from a synchronized stream
+  </shared>
+  <shared type="PauseScreenFix" setting="FixPauseScreen">
+    a pause no longer waits for a loading screen that only one machine shows
+  </shared>
+  <shared type="WeatherFadeFix" setting="FixWeatherFade">
+    an effect that changes the weather waits the same time on every machine, not as long as the picture's own intensity says
+  </shared>
+  <shared type="ErrorPathFix" setting="FixErrorPath">
+    an unreachable move path cleanly reports no path instead of throwing NullReferenceException every tick
+  </shared>
+  <shared type="VirtualPositionFix" setting="FixVirtualPosition">
+    combat rules, charge paths and grid blockers ignore local mouse-hover holograms, cross-target path slices and decorative crowd actors
+  </shared>
+  <shared type="AreaTransitionFix" setting="FixAreaTransition">
+    area transitions and intra-area elevators dispatch one synchronized command, and cutscene anchors / sleeping units ignore local GPU fog of war
+  </shared>
+  <shared type="EntityRevealFix" setting="FixEntityReveal">
+    map objects and units are revealed by deterministic synchronized visibility instead of each machine's local GPU fog of war
+  </shared>
+  <shared type="SpaceCombatSkipFix" setting="AskSkipSpaceCombat">
+    entering a space battle offers the host a synchronized choice between fighting manually and automatic victory with full rewards
+  </shared>
+  <shared type="AreaEffectPatternFix" setting="FixAreaEffectPattern">
+    area-effect patterns flush pending cover navmesh updates deterministically and recompute whenever the grid graph changes
+  </shared>
+  <local type="BundleRaceFix" setting="FixBundleRace">
+    a model that is loading in the background when a unit spawns no longer makes the spawn fail
+  </local>
+  <local type="RespecSyncFix" setting="FixRespec">
+    a talent reset started by another mod's window goes to all players as the game's respec command
+  </local>
+  <local type="HostAreaLoadFix" setting="FixHostAreaLoad">
+    direct area loads from the host's mod window use the game's synchronized travel command
+  </local>
+  <local type="PreviewLeakFix" setting="FixPreviewLeak">
+    copies of characters that the interface makes for itself neither hear the game's global events nor act on the real game
+  </local>
+  <local type="ShipWeaponSlotFix" setting="FixShipWeaponSlot">
+    the space-combat weapons panel no longer switches a weapon slot on one machine only
+  </local>
+  <local type="HitPolicyFix" setting="FixHitPolicy">
+    the rules get the game's own answer to how an attack is resolved, whatever another mod made of it
+  </local>
+  <local type="StatOverrideFix" setting="FixStatOverride">
+    units' stats and modifier stacking use the game's own values, whatever another mod's multiplier made of them
+  </local>
+  <local type="ConditionOverrideFix" setting="FixConditionOverride">
+    unnamed blueprint conditions no longer crash another mod's condition hook, and conditions return the game's own answer
+  </local>
+  <local type="MovementOverrideFix" setting="FixMovementOverride">
+    unit and ship movement speeds use the game's own values, whatever another mod's movement multiplier made of them
+  </local>
+  <local type="PauseRotateFix" setting="FixPauseRotate">
+    rotating an on-screen unit without grounder IK while paused no longer aborts the tick's unit commands on that machine
+  </local>
+  <local type="AnimationExitFix" setting="FixAnimationExit">
+    ending an interrupted buff-loop or stun animation whose clip never started no longer throws NullReferenceException into ability execution
+  </local>
+  <local type="VendorStartSyncFix" setting="FixVendorStart">
+    starting trade with a faction vendor sends a synchronized command to every player instead of opening trade on one machine only
+  </local>
+</fixes>

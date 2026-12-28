@@ -1,5 +1,3 @@
-using System;
-
 namespace SyncGuard.Logic.Tests
 {
     public static class TranslationTests

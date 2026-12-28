@@ -40,7 +40,20 @@ class LocalizationTests(unittest.TestCase):
         prefixes = "|".join(sorted({k.split(".")[0] for k in english}))
         literals = set(re.findall(r'"((?:' + prefixes + r')\.[\w.]+)"', code))
         literals.update(re.findall(r'\b(?:strings|L10n\.Current|Text)\.(?:Get|Format)\(\s*"([^"]+)"', code))
-        self.assertSetEqual(literals, set(english))
+        if project == MOD:
+            # Menu.Tab.Play becomes MenuText.TabPlay. Catch stale and unused members
+            # in the parts of the mod that CI cannot build without the game.
+            members = {}
+            for key in english:
+                group, *parts = key.split(".")
+                name = group + "Text." + "".join(parts)
+                self.assertNotIn(name, members)
+                members[name] = key
+            references = set(re.findall(r'\b((?:' + prefixes + r')Text\.\w+)', code))
+            self.assertFalse(literals, f"Use generated localization constants for {literals}")
+            self.assertSetEqual(references, set(members))
+        else:
+            self.assertSetEqual(literals, set(english))
 
     def test_mod_catalogs(self):
         self.check_catalogs(MOD, MOD, ROOT / "src" / "SyncGuard.Logic")

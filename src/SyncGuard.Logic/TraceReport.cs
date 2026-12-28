@@ -59,136 +59,148 @@ namespace SyncGuard.Logic
         {
             if (!verdict.Comparable)
             {
-                return strings.Format("Trace.HeadlineComparisonFailed", verdict.Problem);
+                return strings.Format(TraceText.HeadlineComparisonFailed, verdict.Problem);
             }
 
             if (verdict.FirstTick < 0)
             {
-                return strings.Format("Trace.HeadlineMatchingEvents",
+                return strings.Format(TraceText.HeadlineMatchingEvents,
                     verdict.ToTick, hostName, verdict.HostSuspects.Count, clientName, verdict.ClientSuspects.Count);
             }
 
             TickDifference first = verdict.Differences[0];
-            var text = new StringBuilder();
-            text.Append(strings.Format(
-                sessionEnd ? "Trace.HeadlineBeforeSessionEnd" : "Trace.HeadlineBeforeDesync",
-                first.Tick, Lead(desyncTick - first.Tick, strings)));
-            // The log gets what happened and, if there is one, the likely cause; cause.txt has the rest.
-            List<string> lines = Conclude(first, verdict, host: null, client: null, hostName, clientName, strings, out int causeLine);
-            for (int i = 0; i < lines.Count; i++)
+            string header = strings.Format(
+                sessionEnd ? TraceText.HeadlineBeforeSessionEnd : TraceText.HeadlineBeforeDesync,
+                first.Tick, Lead(desyncTick - first.Tick, strings));
+            List<string> lines = Conclude(verdict, hostName, clientName, strings, evidenceLimit: 2);
+            return header + string.Join(" | ", lines);
+        }
+
+        // Keep the display name paired with the journal used for stack lookups.
+        private readonly struct NamedJournal
+        {
+            public NamedJournal(string name, TraceJournal journal)
             {
-                if (i < 2 || i == causeLine)
-                {
-                    text.Append(i > 0 ? " | " : string.Empty).Append(lines[i]);
-                }
+                Name = name;
+                Journal = journal;
             }
 
-            return text.ToString();
+            public string Name { get; }
+            public TraceJournal Journal { get; }
         }
 
         public static string Render(
-            TraceVerdict verdict, TraceJournal host, TraceJournal client, string hostName, string clientName, int desyncTick, Translations strings,
-            bool sessionEnd = false)
+            TraceVerdict verdict, TraceJournal host, TraceJournal client, string hostName, string clientName,
+            int desyncTick, Translations strings, bool sessionEnd = false)
         {
+            var hostLog = new NamedJournal(hostName, host);
+            var clientLog = new NamedJournal(clientName, client);
             var text = new StringBuilder();
             if (sessionEnd)
             {
-                text.Append(strings.Get("Trace.SessionEndTitle")).Append('\n');
-                text.Append(strings.Format("Trace.SessionEndTick", desyncTick));
+                text.Append(strings.Get(TraceText.SessionEndTitle)).Append('\n');
+                text.Append(strings.Format(TraceText.SessionEndTick, desyncTick));
             }
             else
             {
-                text.Append(strings.Get("Trace.DesyncTitle")).Append('\n');
-                text.Append(strings.Format("Trace.DesyncTick", desyncTick));
+                text.Append(strings.Get(TraceText.DesyncTitle)).Append('\n');
+                text.Append(strings.Format(TraceText.DesyncTick, desyncTick));
             }
-            text.Append(strings.Format("Trace.HostEvents", hostName, host.Events.Count, host.Note));
-            text.Append(strings.Format("Trace.ClientEvents", clientName, client.Events.Count, client.Note));
-            AppendErrors(text, host, hostName, strings);
-            AppendErrors(text, client, clientName, strings);
+            text.Append(strings.Format(TraceText.HostEvents, hostName, host.Events.Count, host.Note));
+            text.Append(strings.Format(TraceText.ClientEvents, clientName, client.Events.Count, client.Note));
+            AppendErrors(text, hostLog, strings);
+            AppendErrors(text, clientLog, strings);
             if (host.Version != client.Version)
             {
-                text.Append(strings.Format("Trace.VersionMismatch", host.Version, client.Version));
+                text.Append(strings.Format(TraceText.VersionMismatch, host.Version, client.Version));
             }
 
             if (!verdict.Comparable)
             {
-                text.Append('\n').Append(strings.Format("Trace.ComparisonFailed", verdict.Problem));
+                text.Append('\n').Append(strings.Format(TraceText.ComparisonFailed, verdict.Problem));
                 return text.ToString();
             }
 
-            text.Append(strings.Format("Trace.ComparedRange", verdict.FromTick, verdict.ToTick));
+            text.Append(strings.Format(TraceText.ComparedRange, verdict.FromTick, verdict.ToTick));
 
             if (verdict.FirstTick < 0)
             {
-                text.Append('\n').Append(strings.Get("Trace.SimulationMatches"));
+                text.Append('\n').Append(strings.Get(TraceText.SimulationMatches));
             }
             else
             {
-                TickDifference first = verdict.Differences[0];
-                text.Append('\n').Append(strings.Format(
-                    sessionEnd ? "Trace.FirstDifferenceBeforeSessionEnd" : "Trace.FirstDifferenceBeforeDesync",
-                    first.Tick, Lead(desyncTick - first.Tick, strings)));
-                if (first.Loading)
-                {
-                    text.Append(strings.Get("Trace.LoadingTick"));
-                }
-
-                text.Append('\n');
-                foreach (string line in Conclude(first, verdict, host, client, hostName, clientName, strings, out _))
-                {
-                    text.Append("   ").Append(line).Append('\n');
-                }
-
-                AppendOnly(text, first.OnlyHost, host, hostName, strings);
-                AppendOnly(text, first.OnlyClient, client, clientName, strings);
-                AppendTick(text, first.HostTick, first.OnlyHost, first.ClientTick, hostName, first.Tick, strings);
-                AppendTick(text, first.ClientTick, first.OnlyClient, first.HostTick, clientName, first.Tick, strings);
-
-                text.Append('\n').Append(strings.Get("Trace.LastMatchingEvents"));
-                if (verdict.Before.Count == 0)
-                {
-                    text.Append(strings.Get("Trace.NoEarlierEvents"));
-                }
-
-                foreach (TraceEvent item in verdict.Before)
-                {
-                    text.Append("   ").Append(item.Tick).Append("  [").Append(TraceCodec.Code(item.Kind)).Append("] ").Append(item.Text).Append('\n');
-                }
+                AppendFirstDifference(text, verdict, hostLog, clientLog, desyncTick, strings, sessionEnd);
             }
 
-            text.Append('\n').Append(strings.Get("Trace.OutsideSimulation"));
-            AppendSuspects(text, verdict.HostSuspects, host, hostName, strings);
-            AppendSuspects(text, verdict.ClientSuspects, client, clientName, strings);
+            text.Append('\n').Append(strings.Get(TraceText.OutsideSimulation));
+            AppendSuspects(text, verdict.HostSuspects, hostLog, strings);
+            AppendSuspects(text, verdict.ClientSuspects, clientLog, strings);
             if (verdict.SuspectsOnBoth > 0)
             {
-                text.Append('\n').Append(strings.Format("Trace.MatchingChangesOmitted", verdict.SuspectsOnBoth));
+                text.Append('\n').Append(strings.Format(TraceText.MatchingChangesOmitted, verdict.SuspectsOnBoth));
             }
 
             if (verdict.Differences.Count > 1)
             {
-                text.Append('\n').Append(strings.Format("Trace.FollowingDifferences", verdict.DifferingTicks));
+                text.Append('\n').Append(strings.Format(TraceText.FollowingDifferences, verdict.DifferingTicks));
                 for (int i = 1; i < verdict.Differences.Count; i++)
                 {
                     TickDifference next = verdict.Differences[i];
-                    text.Append(strings.Format("Trace.SubsequentTick", next.Tick));
-                    AppendOnly(text, next.OnlyHost, host, hostName, strings);
-                    AppendOnly(text, next.OnlyClient, client, clientName, strings);
+                    text.Append(strings.Format(TraceText.SubsequentTick, next.Tick));
+                    AppendOnly(text, next.OnlyHost, hostLog, strings);
+                    AppendOnly(text, next.OnlyClient, clientLog, strings);
                 }
             }
 
             return text.ToString();
         }
 
-        // A journal with holes in it must say so: what it could not record cannot be compared.
-        private static void AppendErrors(StringBuilder text, TraceJournal journal, string name, Translations strings)
+        private static void AppendFirstDifference(
+            StringBuilder text, TraceVerdict verdict, NamedJournal host, NamedJournal client,
+            int desyncTick, Translations strings, bool sessionEnd)
         {
-            if (journal.Errors.Count == 0)
+            TickDifference first = verdict.Differences[0];
+            text.Append('\n').Append(strings.Format(
+                sessionEnd ? TraceText.FirstDifferenceBeforeSessionEnd : TraceText.FirstDifferenceBeforeDesync,
+                first.Tick, Lead(desyncTick - first.Tick, strings)));
+            if (first.Loading)
+            {
+                text.Append(strings.Get(TraceText.LoadingTick));
+            }
+
+            text.Append('\n');
+            foreach (string line in Conclude(verdict, host.Name, client.Name, strings, host.Journal, client.Journal))
+            {
+                text.Append("   ").Append(line).Append('\n');
+            }
+
+            AppendOnly(text, first.OnlyHost, host, strings);
+            AppendOnly(text, first.OnlyClient, client, strings);
+            AppendTick(text, first.HostTick, first.OnlyHost, first.ClientTick, host.Name, first.Tick, strings);
+            AppendTick(text, first.ClientTick, first.OnlyClient, first.HostTick, client.Name, first.Tick, strings);
+
+            text.Append('\n').Append(strings.Get(TraceText.LastMatchingEvents));
+            if (verdict.Before.Count == 0)
+            {
+                text.Append(strings.Get(TraceText.NoEarlierEvents));
+            }
+
+            foreach (TraceEvent item in verdict.Before)
+            {
+                text.Append("   ").Append(item.Tick).Append("  [").Append(TraceCodec.Code(item.Kind)).Append("] ").Append(item.Text).Append('\n');
+            }
+        }
+
+        // A journal with holes in it must say so: what it could not record cannot be compared.
+        private static void AppendErrors(StringBuilder text, NamedJournal source, Translations strings)
+        {
+            if (source.Journal.Errors.Count == 0)
             {
                 return;
             }
 
-            text.Append(strings.Format("Trace.RecordingErrors", name));
-            foreach (string error in journal.Errors)
+            text.Append(strings.Format(TraceText.RecordingErrors, source.Name));
+            foreach (string error in source.Journal.Errors)
             {
                 text.Append("   ").Append(error).Append('\n');
             }
@@ -198,7 +210,7 @@ namespace SyncGuard.Logic
         {
             ticks = Math.Max(0, ticks);
             string seconds = (ticks * SecondsPerTick).ToString("0.#", CultureInfo.InvariantCulture);
-            return strings.Format("Trace.LeadTime", ticks, seconds);
+            return strings.Format(TraceText.LeadTime, ticks, seconds);
         }
     }
 }

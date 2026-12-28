@@ -1,35 +1,36 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Text;
 
 namespace SyncGuard.Logic
 {
     public static partial class TraceReport
     {
-        private static void AppendOnly(StringBuilder text, List<TraceEvent> events, TraceJournal journal, string name, Translations strings)
+        private static void AppendOnly(StringBuilder text, List<TraceEvent> events, NamedJournal source, Translations strings)
         {
             if (events.Count == 0)
             {
                 return;
             }
 
-            text.Append('\n').Append(strings.Format("Trace.ExclusiveEvents", name, events.Count));
+            text.Append('\n').Append(strings.Format(TraceText.ExclusiveEvents, source.Name, events.Count));
             int shown = Math.Min(events.Count, 20);
             for (int i = 0; i < shown; i++)
             {
-                AppendEvent(text, events[i], journal, "     ", strings);
+                AppendEvent(text, events[i], source.Journal, "     ", strings);
             }
 
             if (events.Count > shown)
             {
-                text.Append(strings.Format("Trace.MoreEvents", events.Count - shown));
+                text.Append(strings.Format(TraceText.MoreEvents, events.Count - shown));
             }
         }
 
-        private static void AppendTick(StringBuilder text, List<TraceEvent> all, List<TraceEvent> only, List<TraceEvent> other, string name, int tick, Translations strings)
+        private static void AppendTick(
+            StringBuilder text, List<TraceEvent> all, List<TraceEvent> only, List<TraceEvent> other,
+            string name, int tick, Translations strings)
         {
-            text.Append('\n').Append(strings.Format("Trace.TickDetails", tick, name));
+            text.Append('\n').Append(strings.Format(TraceText.TickDetails, tick, name));
             var marks = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (TraceEvent item in only)
             {
@@ -47,7 +48,7 @@ namespace SyncGuard.Logic
 
             if (all.Count == 0)
             {
-                text.Append(strings.Get("Trace.NoTickEvents"));
+                text.Append(strings.Get(TraceText.NoTickEvents));
             }
 
             int shown = Math.Min(all.Count, MaxTickLines);
@@ -61,33 +62,34 @@ namespace SyncGuard.Logic
                 }
 
                 bool differs = item.Kind == TraceKind.Calc && item.InTick && !item.Frame && !calculations.Contains(item.Key);
-                text.Append(marked ? "   > " : differs ? "   ~ " : "     ").Append('[').Append(TraceCodec.Code(item.Kind)).Append("] ").Append(item.Text).Append('\n');
+                string marker = marked ? "   > " : differs ? "   ~ " : "     ";
+                text.Append(marker).Append('[').Append(TraceCodec.Code(item.Kind)).Append("] ").Append(item.Text).Append('\n');
             }
 
             if (all.Count > shown)
             {
-                text.Append(strings.Format("Trace.MoreEvents", all.Count - shown));
+                text.Append(strings.Format(TraceText.MoreEvents, all.Count - shown));
             }
         }
 
-        private static void AppendSuspects(StringBuilder text, List<TraceEvent> suspects, TraceJournal journal, string name, Translations strings)
+        private static void AppendSuspects(StringBuilder text, List<TraceEvent> suspects, NamedJournal source, Translations strings)
         {
-            text.Append('\n').Append("   ").Append(name).Append(": ");
+            text.Append('\n').Append("   ").Append(source.Name).Append(": ");
             if (suspects.Count == 0)
             {
-                text.Append(strings.Get("Trace.NoSuspects"));
+                text.Append(strings.Get(TraceText.NoSuspects));
                 return;
             }
 
             text.Append(suspects.Count).Append('\n');
             foreach (TraceEvent item in suspects)
             {
-                string key = !item.InTick ? "Trace.OutsideUpdate"
-                    : item.Copy ? "Trace.CharacterCopy"
-                    : item.Frame ? "Trace.FrameStep"
-                    : "Trace.IsolatedRandom";
+                string key = !item.InTick ? TraceText.OutsideUpdate
+                    : item.Copy ? TraceText.CharacterCopy
+                    : item.Frame ? TraceText.FrameStep
+                    : TraceText.IsolatedRandom;
                 text.Append(strings.Format(key, item.Tick));
-                AppendEvent(text, item, journal, "       ", strings);
+                AppendEvent(text, item, source.Journal, "       ", strings);
             }
         }
 
@@ -101,7 +103,7 @@ namespace SyncGuard.Logic
             }
 
             string[] frames = stack.Split(new[] { " <- " }, StringSplitOptions.RemoveEmptyEntries);
-            text.Append(indent).Append(strings.Get("Trace.CalledFrom"));
+            text.Append(indent).Append(strings.Get(TraceText.CalledFrom));
             int shown = Math.Min(frames.Length, MaxFrames);
             for (int i = 0; i < shown; i++)
             {

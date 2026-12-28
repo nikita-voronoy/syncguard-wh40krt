@@ -2,12 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Reflection.Emit;
 using HarmonyLib;
 using Kingmaker.Blueprints;
-using Kingmaker.ElementsSystem.ContextData;
-using Kingmaker.RuleSystem.Rules;
-using Kingmaker.UnitLogic;
 
 internal static partial class Program
 {
@@ -45,6 +41,7 @@ internal static partial class Program
         HostAreaLoad(mod);
         EntityReveal(mod);
         LoadAgreement(mod);
+        FixRegistry(mod);
         if (nexus)
         {
             NexusEdition(mod);
@@ -55,6 +52,7 @@ internal static partial class Program
         }
         SettingsMenu(mod, nexus);
         Localization(mod);
+        RoomPlayerNames(mod);
         SpaceCombatSkip(mod);
         ProjectileLaunch(mod);
         ErrorPath(mod);
@@ -99,7 +97,14 @@ internal static partial class Program
         Console.WriteLine("  (patching them needs the game running: PhotonManager cannot be initialised outside Unity)");
         Console.WriteLine("net.rejoin: tick messages");
         Type resend = mod.GetType("SyncGuard.Net.TickResend", true);
-        try { resend.GetMethod("Install").Invoke(null, null); } catch (Exception e) { Console.WriteLine("  " + (e.InnerException ?? e).Message.Split('\n')[0]); }
+        try
+        {
+            resend.GetMethod("Install").Invoke(null, null);
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("  " + (e.InnerException ?? e).Message.Split('\n')[0]);
+        }
         Console.WriteLine("  installed here: " + resend.GetProperty("Installed").GetValue(null) + " (the message send itself is on PhotonManager, which needs the game)");
 
         // 0.6.18 held back the game's own tick messages it took for copies, and both games stood still.
@@ -138,6 +143,7 @@ internal static partial class Program
         Expect(AccessTools.Method(typeof(Kingmaker.Code.UI.MVVM.View.LoadingScreen.LoadingScreenBaseView), "DestroyViewImplementation") != null,
             "the moment the loading screen closes exists");
         Console.WriteLine("  (patching it needs the game running: its body touches PhotonManager, which cannot be initialised outside Unity)");
+        RecorderHooks(mod);
         Console.WriteLine(_failed == 0 ? "ALL OK" : _failed + " FAILED");
         return _failed == 0 ? 0 : 1;
     }

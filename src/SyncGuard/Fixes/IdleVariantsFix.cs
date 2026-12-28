@@ -1,10 +1,10 @@
 using System;
 using System.Reflection;
 using HarmonyLib;
-using Kingmaker.Visual.Animation.Kingmaker.Actions;
 using Kingmaker.ElementsSystem.ContextData;
 using Kingmaker.Utility.StatefulRandom;
 using Kingmaker.Visual.Animation.Kingmaker;
+using Kingmaker.Visual.Animation.Kingmaker.Actions;
 using SyncGuard.Core;
 
 namespace SyncGuard.Fixes

@@ -5,25 +5,17 @@ using HarmonyLib;
 using Kingmaker;
 using Kingmaker.AI;
 using Kingmaker.AreaLogic.TimeSurvival;
-using Kingmaker.Code.UI.MVVM;
-using Kingmaker.Code.UI.MVVM.VM.MessageBox;
 using Kingmaker.Controllers.Combat;
 using Kingmaker.Controllers.SpaceCombat;
 using Kingmaker.Controllers.TurnBased;
-using Kingmaker.ElementsSystem.ContextData;
 using Kingmaker.EntitySystem;
 using Kingmaker.EntitySystem.Entities;
-using Kingmaker.EntitySystem.Persistence;
 using Kingmaker.GameCommands;
 using Kingmaker.GameModes;
-using Kingmaker.Mechanics.Damage;
-using Kingmaker.Networking;
 using Kingmaker.RuleSystem;
 using Kingmaker.RuleSystem.Rules.Damage;
-using Kingmaker.UI.Common;
 using Kingmaker.UnitLogic;
 using Kingmaker.UnitLogic.Buffs;
-using Kingmaker.UnitLogic.Commands;
 using Kingmaker.UnitLogic.Mechanics.Damage;
 using SyncGuard.Core;
 using Warhammer.SpaceCombat.Blueprints;
@@ -57,7 +49,7 @@ namespace SyncGuard.Fixes
     ///     covering scripted reinforcement waves).</item>
     /// </list>
     /// </summary>
-    internal static class SpaceCombatSkipFix
+    internal static partial class SpaceCombatSkipFix
     {
         public const string Id = "space.skip-combat/1";
 
@@ -67,13 +59,6 @@ namespace SyncGuard.Fixes
         /// <summary>ASCII <c>"SGSF"</c> (1,397,183,302): synchronized Manual-Fight release key.</summary>
         public const uint FightSignalKey = 0x53475346u;
 
-        private enum PendingChoice
-        {
-            None = 0,
-            Fight = 1,
-            AutoWin = 2,
-        }
-
         private static readonly List<BaseUnitEntity> TargetsBuffer = new List<BaseUnitEntity>();
         private static readonly List<Buff> BuffsBuffer = new List<Buff>();
         private static readonly HashSet<string> FirstPassDone = new HashSet<string>(StringComparer.Ordinal);
@@ -82,20 +67,12 @@ namespace SyncGuard.Fixes
         private static bool _installed;
         private static bool _negotiatedActive;
 
-        private static object? _promptedAreaState;
-        private static object? _awaitingChoiceAreaState;
-        private static object? _decidedAreaState;
-        private static object? _autoWinAreaState;
-        private static bool _dialogOpen;
-        private static PendingChoice _pendingChoice;
+        private static AreaPersistentState? _awaitingChoiceAreaState;
+        private static AreaPersistentState? _decidedAreaState;
+        private static AreaPersistentState? _autoWinAreaState;
 
-        private static bool HasAnyBattleState =>
-            _promptedAreaState != null
-            || _awaitingChoiceAreaState != null
-            || _decidedAreaState != null
-            || _autoWinAreaState != null
-            || _dialogOpen
-            || _pendingChoice != PendingChoice.None;
+        private static bool HasTurnState =>
+            _awaitingChoiceAreaState != null || _decidedAreaState != null || _autoWinAreaState != null;
 
         private static bool EffectiveActive =>
             _installed
@@ -152,15 +129,19 @@ namespace SyncGuard.Fixes
 
         public static void Forget()
         {
-            _promptedAreaState = null;
+            _prompt = null;
+            ClearTurnState();
+            TargetsBuffer.Clear();
+            BuffsBuffer.Clear();
+        }
+
+        // Leaving space combat during a game tick should not touch a Unity message box.
+        private static void ClearTurnState()
+        {
             _awaitingChoiceAreaState = null;
             _decidedAreaState = null;
             _autoWinAreaState = null;
-            _dialogOpen = false;
-            _pendingChoice = PendingChoice.None;
             FirstPassDone.Clear();
-            TargetsBuffer.Clear();
-            BuffsBuffer.Clear();
         }
 
         public static void Reset()
@@ -168,199 +149,6 @@ namespace SyncGuard.Fixes
             _installed = false;
             _negotiatedActive = false;
             Forget();
-        }
-
-        /// <summary>Called once per Unity frame from <see cref="Main"/> outside <c>Game.Tick()</c>.</summary>
-        public static void EveryFrame()
-        {
-            if (!EffectiveActive)
-            {
-                if (HasAnyBattleState)
-                {
-                    Forget();
-                }
-
-                return;
-            }
-
-            if (TickScope.Inside || !Game.HasInstance)
-            {
-                return;
-            }
-
-            Game? game = Game.Instance;
-            if (game == null)
-            {
-                return;
-            }
-
-            LoadingProcess? loading = LoadingProcess.Instance;
-            if (loading == null)
-            {
-                return;
-            }
-
-            if (loading.IsLoadingInProcess)
-            {
-                if (HasAnyBattleState)
-                {
-                    Forget();
-                }
-
-                return;
-            }
-
-            if (loading.IsAnyLoadingScreenActive)
-            {
-                return;
-            }
-
-            if (!(game.CurrentlyLoadedArea is BlueprintSpaceCombatArea))
-            {
-                if (HasAnyBattleState)
-                {
-                    Forget();
-                }
-
-                return;
-            }
-
-            AreaPersistentState? areaState = game.LoadedAreaState;
-            if (areaState == null)
-            {
-                return;
-            }
-
-            if (_pendingChoice != PendingChoice.None
-                && !ContextData<GameCommandContext>.Current
-                && !ContextData<UnitCommandContext>.Current)
-            {
-                FlushPendingChoice(game, areaState);
-                return;
-            }
-
-            RootUIContext? uiContext = RootUIContext.Instance;
-            if (_dialogOpen)
-            {
-                if (!ReferenceEquals(areaState, _promptedAreaState)
-                    || uiContext?.CommonVM == null
-                    || !uiContext.IsMessageWindowShow)
-                {
-                    // Disposed externally (e.g. CommonVM.ForceDisposeAllFullscreen on mode switch) without invoking onClose.
-                    _dialogOpen = false;
-                    if (!ReferenceEquals(areaState, _decidedAreaState))
-                    {
-                        _promptedAreaState = null;
-                    }
-                }
-
-                return;
-            }
-
-            if (ReferenceEquals(areaState, _promptedAreaState) || ReferenceEquals(areaState, _decidedAreaState))
-            {
-                return;
-            }
-
-            if (GameApi.InRoom && (!GameApi.IsHost || !GameApi.IsPlaying))
-            {
-                return;
-            }
-
-            if (uiContext == null || uiContext.IsLoadingScreen || uiContext.CommonVM == null)
-            {
-                return;
-            }
-
-            if (!IsReadyForSpaceCombatAction(game))
-            {
-                return;
-            }
-
-            StarshipEntity? playerShip = game.Player?.PlayerShip;
-            if (playerShip == null || !playerShip.IsInCombat)
-            {
-                return;
-            }
-
-            if (game.TurnController != null && game.TurnController.CombatRound > 1)
-            {
-                // Mid-battle save load (CombatRound 2+): do not nag a battle the player already chose to fight.
-                _promptedAreaState = areaState;
-                _decidedAreaState = areaState;
-                return;
-            }
-
-            if (!HasHostileInCombat(game, playerShip)
-                || ContextData<GameCommandContext>.Current
-                || ContextData<UnitCommandContext>.Current)
-            {
-                return;
-            }
-
-            OpenPrompt(areaState, uiContext);
-        }
-
-        private static void OpenPrompt(AreaPersistentState areaState, RootUIContext uiContext)
-        {
-            _promptedAreaState = areaState;
-            _dialogOpen = true;
-
-            string text = L10n.Current.Get("SpaceBattle.Prompt");
-            string autoWinLabel = L10n.Current.Get("SpaceBattle.AutoVictory");
-            string fightLabel = L10n.Current.Get("SpaceBattle.Fight");
-
-            UIUtility.ShowMessageBox(
-                text,
-                DialogMessageBoxBase.BoxType.Dialog,
-                button =>
-                {
-                    _dialogOpen = false;
-                    if (!Game.HasInstance || Game.Instance == null || !ReferenceEquals(Game.Instance.LoadedAreaState, areaState))
-                    {
-                        _pendingChoice = PendingChoice.None;
-                        return;
-                    }
-
-                    _pendingChoice = button == DialogMessageBoxBase.BoxButton.Yes
-                        ? PendingChoice.AutoWin
-                        : PendingChoice.Fight;
-                },
-                null,
-                autoWinLabel,
-                fightLabel);
-
-            if (!uiContext.IsMessageWindowShow)
-            {
-                // CommonVM dropped HandleOpen (e.g. transitional UI frame); retry cleanly on a subsequent frame.
-                _dialogOpen = false;
-                _promptedAreaState = null;
-            }
-        }
-
-        private static void FlushPendingChoice(Game game, AreaPersistentState areaState)
-        {
-            PendingChoice choice = _pendingChoice;
-            _pendingChoice = PendingChoice.None;
-
-            if (!ReferenceEquals(areaState, _promptedAreaState))
-            {
-                return;
-            }
-
-            try
-            {
-                uint key = choice == PendingChoice.AutoWin ? AutoWinSignalKey : FightSignalKey;
-                game.GameCommandQueue.AddCommand(new SignalGameCommand(key));
-                Log.Info("[" + Id + "] " + (choice == PendingChoice.AutoWin
-                    ? "space battle auto-victory chosen; sent synchronized command."
-                    : "manual space battle chosen; releasing combat turn hold."));
-            }
-            catch (Exception e)
-            {
-                _promptedAreaState = null; // Offer the choice again instead of holding the turn forever.
-                Log.Error("[" + Id + "] could not dispatch space-combat choice command", e);
-            }
         }
 
         private static bool BeforeAiOrMeteorTick()
@@ -394,30 +182,19 @@ namespace SyncGuard.Fixes
                 return true;
             }
 
+            // Always consume our private keys, even if the switch was disabled in transit.
             if (EffectiveActive)
             {
-                if (key == AutoWinSignalKey)
-                {
-                    ExecuteAutoVictory();
-                }
-                else
-                {
-                    ExecuteManualFightStart();
-                }
+                ExecuteChoice(key);
             }
 
             return false;
         }
 
-        private static void ExecuteManualFightStart()
+        private static void ExecuteChoice(uint key)
         {
-            if (!Game.HasInstance)
-            {
-                return;
-            }
-
-            Game? game = Game.Instance;
-            if (game == null || !(game.CurrentlyLoadedArea is BlueprintSpaceCombatArea))
+            Game? game = Game.HasInstance ? Game.Instance : null;
+            if (game == null || game.CurrentlyLoadedArea is not BlueprintSpaceCombatArea)
             {
                 return;
             }
@@ -428,10 +205,22 @@ namespace SyncGuard.Fixes
                 return;
             }
 
+            // The synchronized command releases the hold on every peer at the same tick.
             _awaitingChoiceAreaState = null;
             _decidedAreaState = areaState;
-            _promptedAreaState = areaState;
+            _prompt = null;
+            if (key == AutoWinSignalKey)
+            {
+                ExecuteAutoVictory(game, areaState);
+            }
+            else
+            {
+                RestartAiTimer(game);
+            }
+        }
 
+        private static void RestartAiTimer(Game game)
+        {
             TurnController? turnController = game.TurnController;
             if (turnController != null && (turnController.IsAiTurn || AiBrainController.AutoCombat))
             {
@@ -440,28 +229,8 @@ namespace SyncGuard.Fixes
             }
         }
 
-        private static void ExecuteAutoVictory()
+        private static void ExecuteAutoVictory(Game game, AreaPersistentState areaState)
         {
-            if (!Game.HasInstance)
-            {
-                return;
-            }
-
-            Game? game = Game.Instance;
-            if (game == null || !(game.CurrentlyLoadedArea is BlueprintSpaceCombatArea))
-            {
-                return;
-            }
-
-            AreaPersistentState? areaState = game.LoadedAreaState;
-            if (areaState == null)
-            {
-                return;
-            }
-
-            _awaitingChoiceAreaState = null;
-            _decidedAreaState = areaState;
-            _promptedAreaState = areaState;
             _autoWinAreaState = areaState;
             FirstPassDone.Clear();
 
@@ -502,53 +271,68 @@ namespace SyncGuard.Fixes
                 return;
             }
 
-            if (!(game.CurrentlyLoadedArea is BlueprintSpaceCombatArea))
+            if (game.CurrentlyLoadedArea is not BlueprintSpaceCombatArea)
             {
-                if (_awaitingChoiceAreaState != null || _decidedAreaState != null || _autoWinAreaState != null)
+                if (HasTurnState)
                 {
-                    _awaitingChoiceAreaState = null;
-                    _decidedAreaState = null;
-                    _autoWinAreaState = null;
-                    FirstPassDone.Clear();
+                    ClearTurnState();
                 }
 
                 return;
             }
 
             AreaPersistentState? areaState = game.LoadedAreaState;
-            if (areaState == null || !IsReadyForSpaceCombatAction(game))
+            if (areaState == null)
             {
                 return;
             }
 
-            StarshipEntity? playerShip = game.Player?.PlayerShip;
-            if (playerShip == null || !playerShip.IsInCombat)
+            StarshipEntity? playerShip = ActivePlayerShip(game);
+            if (playerShip == null)
             {
                 return;
             }
 
-            if (!ReferenceEquals(areaState, _decidedAreaState) && !ReferenceEquals(areaState, _awaitingChoiceAreaState))
+            UpdateTurnHold(game, areaState, playerShip);
+            if (ReferenceEquals(areaState, _autoWinAreaState) && HasHostileInCombat(game, playerShip))
             {
-                if (game.TurnController != null && game.TurnController.CombatRound > 1)
-                {
-                    _decidedAreaState = areaState;
-                }
-                else if (HasHostileInCombat(game, playerShip))
-                {
-                    _awaitingChoiceAreaState = areaState;
-                }
+                FinishWave(game, areaState, playerShip);
+            }
+        }
+
+        private static bool PastOpeningRound(Game game) =>
+            game.TurnController != null && game.TurnController.CombatRound > 1;
+
+        private static StarshipEntity? ActivePlayerShip(Game game)
+        {
+            if (!IsReadyForSpaceCombatAction(game))
+            {
+                return null;
             }
 
-            if (_autoWinAreaState == null || !ReferenceEquals(areaState, _autoWinAreaState))
+            StarshipEntity? ship = game.Player?.PlayerShip;
+            return ship != null && ship.IsInCombat ? ship : null;
+        }
+
+        private static void UpdateTurnHold(Game game, AreaPersistentState areaState, StarshipEntity playerShip)
+        {
+            if (ReferenceEquals(areaState, _decidedAreaState) || ReferenceEquals(areaState, _awaitingChoiceAreaState))
             {
                 return;
             }
 
-            if (!HasHostileInCombat(game, playerShip))
+            if (PastOpeningRound(game))
             {
-                return;
+                _decidedAreaState = areaState;
             }
+            else if (HasHostileInCombat(game, playerShip))
+            {
+                _awaitingChoiceAreaState = areaState;
+            }
+        }
 
+        private static void FinishWave(Game game, AreaPersistentState areaState, StarshipEntity playerShip)
+        {
             try
             {
                 CompleteTimeSurvival(areaState);

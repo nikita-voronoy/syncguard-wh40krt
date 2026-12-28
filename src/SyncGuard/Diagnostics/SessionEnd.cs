@@ -54,7 +54,7 @@ namespace SyncGuard.Diagnostics
         private static readonly List<Ended> Waiting = new List<Ended>();
         private static readonly List<KeyValuePair<int, string>> Own = new List<KeyValuePair<int, string>>();
         private static readonly HashSet<string> ClientCauseFolders = new HashSet<string>(StringComparer.Ordinal);
-        private static readonly List<Action> MainThread = new List<Action>();
+        private static readonly MainThreadQueue MainThread = new MainThreadQueue();
 
         private static bool _playing;
         private static bool _asHost;
@@ -174,8 +174,13 @@ namespace SyncGuard.Diagnostics
                 // The lines about the disconnect are still being written; the log is read a moment later.
                 Waiting.Add(new Ended
                 {
-                    Folder = folder, HostId = _hostId, AsHost = _asHost, SessionTick = _sessionTick, EndTick = endTick,
-                    LocalName = _localName, OtherNames = _otherNames,
+                    Folder = folder,
+                    HostId = _hostId,
+                    AsHost = _asHost,
+                    SessionTick = _sessionTick,
+                    EndTick = endTick,
+                    LocalName = _localName,
+                    OtherNames = _otherNames,
                     Due = Time.realtimeSinceStartup + LogDelaySeconds,
                 });
                 Remember(_sessionTick, folder);
@@ -202,7 +207,7 @@ namespace SyncGuard.Diagnostics
         /// <summary>Twice a second, in a room or not: writes the log tails that were waiting for the log to settle.</summary>
         public static void Pump()
         {
-            DrainMainThread();
+            MainThread.Drain(e => Log.Debug("SessionEnd main-thread action failed: " + e.Message));
             if (Waiting.Count == 0)
             {
                 return;
@@ -243,8 +248,8 @@ namespace SyncGuard.Diagnostics
                     // The host says at once what its own side shows; the client's side replaces this when it arrives.
                     string folder = ended.Folder;
                     var strings = L10n.Current;
-                    string hostName = ended.LocalName.Length > 0 ? ended.LocalName : strings.Get("Report.Host");
-                    string clientName = ended.OtherNames.Length > 0 ? ended.OtherNames : strings.Get("Report.Client");
+                    string hostName = ended.LocalName.Length > 0 ? ended.LocalName : strings.Get(ReportText.Host);
+                    string clientName = ended.OtherNames.Length > 0 ? ended.OtherNames : strings.Get(ReportText.Client);
                     int sessionTick = ended.SessionTick;
                     CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, null, hostName, clientName, sessionTick, strings)));
                 }
@@ -379,8 +384,8 @@ namespace SyncGuard.Diagnostics
                 else if (asHost)
                 {
                     var strings = L10n.Current;
-                    string hostName = !string.IsNullOrEmpty(localSaved) ? localSaved! : strings.Get("Report.Host");
-                    string clientName = !string.IsNullOrEmpty(othersSaved) ? othersSaved! : strings.Get("Report.Client");
+                    string hostName = !string.IsNullOrEmpty(localSaved) ? localSaved! : strings.Get(ReportText.Host);
+                    string clientName = !string.IsNullOrEmpty(othersSaved) ? othersSaved! : strings.Get(ReportText.Client);
                     CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, null, hostName, clientName, sessionTick, strings)));
                 }
 
@@ -428,14 +433,7 @@ namespace SyncGuard.Diagnostics
                 Log.Info("[Session] received the game log of " + senderName + " about the session that broke off: " + logPath);
 
                 var strings = L10n.Current;
-                string hostName = strings.Get("Report.Host");
-                foreach (PlayerRef player in SessionWatcher.Snapshot)
-                {
-                    if (player.IsLocal)
-                    {
-                        hostName = player.Display;
-                    }
-                }
+                string hostName = SessionWatcher.LocalDisplayName() ?? strings.Get(ReportText.Host);
 
                 int sessionTick = file.Tick;
                 CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, safe, hostName, senderName, sessionTick, strings)));
@@ -459,10 +457,7 @@ namespace SyncGuard.Diagnostics
         {
             DeleteMarker();
             Waiting.Clear();
-            lock (MainThread)
-            {
-                MainThread.Clear();
-            }
+            MainThread.Clear();
 
             lock (ClientCauseFolders)
             {
@@ -522,7 +517,7 @@ namespace SyncGuard.Diagnostics
                 }
             }
 
-            return "[Cause] " + strings.Get("Report.EndPrefix")
+            return "[Cause] " + strings.Get(ReportText.EndPrefix)
                 + SessionEndReport.Headline(host, client, hostName, clientName, strings) + "\n  " + path;
         }
 
@@ -566,10 +561,7 @@ namespace SyncGuard.Diagnostics
                 {
                     byte[]? compressedTrace = File.Exists(trace) ? TraceCodec.Compress(File.ReadAllText(trace)) : null;
                     byte[] logBytes = File.ReadAllBytes(log);
-                    lock (MainThread)
-                    {
-                        MainThread.Add(() => DeliverPending(folderPath, pending, targetHost, tick, compressedTrace, logBytes));
-                    }
+                    MainThread.Post(() => DeliverPending(folderPath, pending, targetHost, tick, compressedTrace, logBytes));
                 });
                 if (++sent >= MaxSentAtOnce)
                 {
@@ -628,33 +620,6 @@ namespace SyncGuard.Diagnostics
             }
 
             Log.Info("[Session] sent the host what this machine kept about the session that broke off: " + folderPath);
-        }
-
-        private static void DrainMainThread()
-        {
-            Action[] ready;
-            lock (MainThread)
-            {
-                if (MainThread.Count == 0)
-                {
-                    return;
-                }
-
-                ready = MainThread.ToArray();
-                MainThread.Clear();
-            }
-
-            foreach (Action action in ready)
-            {
-                try
-                {
-                    action();
-                }
-                catch (Exception e)
-                {
-                    Log.Debug("SessionEnd main-thread action failed: " + e.Message);
-                }
-            }
         }
 
         // The host's own folder for the session that started at this tick, if it kept one.

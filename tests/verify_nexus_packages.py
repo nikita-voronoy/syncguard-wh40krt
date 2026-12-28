@@ -52,6 +52,13 @@ def exercise(folder, revision):
     # The local verification mode still checks source hashes and embedded resources.
     main = folder / "src/SyncGuard/Main.cs"
     edit(main, main.read_bytes() + b"\n", "changed source:", "-")
+    catalog = folder / "src/SyncGuard/Fixes/FixCatalog.xml"
+    edit(catalog, catalog.read_bytes().replace(b"<shared ", b"<local ", 1).replace(b"</shared>", b"</local>", 1),
+         "changed generated source:", "-")
+    hidden = catalog.with_suffix(".hidden")
+    catalog.rename(hidden)
+    check("unexpected generated PDB source:", "-")
+    hidden.rename(catalog)
     license_file = folder / "LICENSE"
     edit(license_file, b"changed", "mismatched resource: SyncGuard.LICENSE", "-")
     language = folder / "src/SyncGuard/Localization/enGB.xml"

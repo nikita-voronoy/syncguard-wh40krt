@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using HarmonyLib;
 using Kingmaker;
 using Kingmaker.AreaLogic.Cutscenes;
@@ -8,10 +7,8 @@ using Kingmaker.ElementsSystem.ContextData;
 using Kingmaker.EntitySystem.Entities;
 using Kingmaker.EntitySystem.Entities.Base;
 using Kingmaker.EntitySystem.Interfaces;
-using Kingmaker.GameCommands;
 using Kingmaker.Mechanics.Entities;
 using Kingmaker.Networking;
-using Kingmaker.Networking.Player;
 using Kingmaker.PubSubSystem;
 using Kingmaker.PubSubSystem.Core;
 using Kingmaker.UI.Common;
@@ -20,7 +17,6 @@ using Kingmaker.UnitLogic.Commands.Base;
 using Kingmaker.Utility;
 using Kingmaker.View.MapObjects;
 using SyncGuard.Core;
-using UnityEngine;
 
 namespace SyncGuard.Fixes
 {

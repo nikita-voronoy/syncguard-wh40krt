@@ -77,7 +77,7 @@ namespace SyncGuard.Net
                     Sent[player.Actor] = theirs ?? "?";
                     Collector.Send(player.Actor, 0, FileKind.Update, package);
                     Log.Info("[Update] " + player.Display + " has SyncGuard " + theirs + " and accepts updates: sending " + Main.Version + ".");
-                    HotReload.Notice(L10n.Current.Format("Updater.Sending", Main.Version, player.Display));
+                    HotReload.Notice(L10n.Current.Format(UpdaterText.Sending, Main.Version, player.Display));
                 }
             }
             catch (Exception e)
@@ -165,7 +165,7 @@ namespace SyncGuard.Net
             };
             UpdateBackup.Install(Main.ModPath, onDisk, files, pin: false);
             Log.Info("[Update] SyncGuard " + package.Version + " received from " + sender + ", signature checked, files replaced (was " + Main.Version + ").");
-            HotReload.Notice(L10n.Current.Format("Updater.Received", package.Version, sender));
+            HotReload.Notice(L10n.Current.Format(UpdaterText.Received, package.Version, sender));
         }
 
         // Tells the sender when the other copy has come back with the new version.
@@ -177,7 +177,7 @@ namespace SyncGuard.Net
                 {
                     Sent[player.Actor] = Main.Version;
                     Log.Info("[Update] " + player.Display + " now runs SyncGuard " + Main.Version + ".");
-                    HotReload.Notice(L10n.Current.Format("Updater.Installed", player.Display, Main.Version));
+                    HotReload.Notice(L10n.Current.Format(UpdaterText.Installed, player.Display, Main.Version));
                 }
             }
         }

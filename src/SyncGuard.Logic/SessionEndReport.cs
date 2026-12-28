@@ -16,9 +16,6 @@ namespace SyncGuard.Logic
         public const string HeaderPrefix = "#SyncGuard session-end ";
 
         private const double MinuteSeconds = 60;
-        private const double EndClusterSeconds = 5;
-        private const double RejoinClusterSeconds = 195;
-        private const double PreviousRunEndSeconds = 15;
         private const int MaxLines = 14;
         private const int MaxExceptionKinds = 5;
 
@@ -37,123 +34,25 @@ namespace SyncGuard.Logic
                 return findings;
             }
 
-            string[] lines = log!.Split('\n');
-            var times = new double[lines.Length];
-            var marks = new List<int>();
-            for (int i = 0; i < lines.Length; i++)
+            LogLine[] lines = ReadLines(log!);
+            List<int> markers = ScanMarkers(lines, findings);
+            SessionWindow window = FindEnd(lines, findings.PreviousRun);
+            if (window.First >= 0)
             {
-                string line = lines[i].TrimEnd('\r');
-                lines[i] = line;
-                times[i] = TimeOf(line);
-                if (i < 3 && line.StartsWith(HeaderPrefix, StringComparison.Ordinal))
+                LogLine end = lines[window.First];
+                findings.EndTime = end.Clock;
+                double previous = TimeBefore(lines, window.First);
+                if (previous >= 0)
                 {
-                    findings.PreviousRun = line.IndexOf(" previous-run=1", StringComparison.Ordinal) >= 0;
-                    findings.EndedAtTick = Number(line, " ended=");
-                    continue;
-                }
-
-                if (times[i] >= 0)
-                {
-                    findings.LastTime = Clock(line);
-                }
-
-                if (line.IndexOf("Crash!!!", StringComparison.Ordinal) >= 0
-                    || line.IndexOf("OUTPUTTING STACK TRACE", StringComparison.Ordinal) >= 0
-                    || line.IndexOf("Caught fatal signal", StringComparison.Ordinal) >= 0)
-                {
-                    findings.Crashed = true;
-                    marks.Add(i);
-                }
-                else if (IsEndLine(line) || line.IndexOf("[Stall]", StringComparison.Ordinal) >= 0
-                    || line.IndexOf("[Desync] SERIOUS", StringComparison.Ordinal) >= 0 || line.IndexOf("[Desync] POTENTIAL", StringComparison.Ordinal) >= 0
-                    || line.IndexOf("Left the room.", StringComparison.Ordinal) >= 0)
-                {
-                    marks.Add(i);
+                    findings.SilenceBefore = Earlier(previous, end.Time);
                 }
             }
 
-            FindEnd(lines, times, out int first, out int last);
-            double lastLine = -1;
-            for (int i = lines.Length - 1; i >= 0 && lastLine < 0; i--)
+            foreach (int index in markers)
             {
-                lastLine = times[i];
-            }
-
-            // The log of a run that died inside a session has no end of that session in it. Lines about
-            // leaving that are not at its very end belong to some earlier session of the same run.
-            bool staleEnds = false;
-            if (findings.PreviousRun && last >= 0 && lastLine >= 0 && Earlier(times[last], lastLine) > PreviousRunEndSeconds)
-            {
-                first = -1;
-                last = -1;
-                staleEnds = true;
-            }
-
-            double endTime = first >= 0 ? times[first] : -1;
-            if (first >= 0)
-            {
-                findings.EndTime = Clock(lines[first]);
-                for (int i = first - 1; i >= 0; i--)
+                if (window.Includes(lines[index], index))
                 {
-                    if (times[i] >= 0)
-                    {
-                        findings.SilenceBefore = Earlier(times[i], endTime);
-                        break;
-                    }
-                }
-            }
-
-            // What counts is what led up to the end; where the log has no end, what led up to its last line.
-            double reference = endTime >= 0 ? endTime : lastLine;
-            foreach (int index in marks)
-            {
-                string line = lines[index];
-                bool endLine = IsEndLine(line);
-                if ((staleEnds && endLine) || (first >= 0 && index > last && !endLine))
-                {
-                    continue;
-                }
-
-                if (reference >= 0 && times[index] >= 0 && Earlier(times[index], reference) > 2 * MinuteSeconds)
-                {
-                    continue;
-                }
-
-                findings.Lines.Add(Shorten(line));
-                int cause = line.IndexOf("OnDisconnected() cause=", StringComparison.Ordinal);
-                if (cause >= 0)
-                {
-                    findings.DisconnectCause = Word(line, cause + "OnDisconnected() cause=".Length);
-                }
-                else
-                {
-                    int rejoinCause = line.IndexOf("the connection broke (", StringComparison.Ordinal);
-                    if (rejoinCause >= 0)
-                    {
-                        findings.DisconnectCause ??= Word(line, rejoinCause + "the connection broke (".Length);
-                    }
-                }
-
-                int reason = line.IndexOf("[NetGame.StopPlaying]", StringComparison.Ordinal) >= 0 ? line.IndexOf("reason=", StringComparison.Ordinal) : -1;
-                if (reason >= 0)
-                {
-                    // The first reason is the cause; a later one is the session winding down.
-                    findings.StopReason ??= Word(line, reason + "reason=".Length);
-                }
-
-                if (line.IndexOf("[OnPlayerLeftRoom]", StringComparison.Ordinal) >= 0)
-                {
-                    findings.PlayerLeft = true;
-                }
-
-                if (line.IndexOf("[Stall]", StringComparison.Ordinal) >= 0 && line.IndexOf("while loading", StringComparison.Ordinal) < 0)
-                {
-                    double seconds = Seconds(line);
-                    if (seconds > findings.LongestStall)
-                    {
-                        findings.LongestStall = seconds;
-                        findings.StallLine = Shorten(line);
-                    }
+                    RecordMarker(findings, lines[index].Text);
                 }
             }
 
@@ -162,7 +61,7 @@ namespace SyncGuard.Logic
                 findings.Lines.RemoveRange(0, findings.Lines.Count - MaxLines);
             }
 
-            CountExceptions(findings, lines, times, first, reference);
+            CountExceptions(findings, lines, window);
             return findings;
         }
 
@@ -173,46 +72,12 @@ namespace SyncGuard.Logic
         /// </summary>
         public static string Excerpt(string log, int before, int after, bool previousRun = false)
         {
-            var starts = new List<int>();
-            var lines = new List<string>();
-            int position = 0;
-            while (position < log.Length)
-            {
-                int end = log.IndexOf('\n', position);
-                if (end < 0)
-                {
-                    end = log.Length;
-                }
-
-                starts.Add(position);
-                lines.Add(log.Substring(position, end - position).TrimEnd('\r'));
-                position = end + 1;
-            }
-
-            string[] all = lines.ToArray();
-            var times = new double[all.Length];
-            for (int i = 0; i < all.Length; i++)
-            {
-                times[i] = TimeOf(all[i]);
-            }
-
-            FindEnd(all, times, out int first, out int last);
-            if (previousRun && last >= 0)
-            {
-                double lastLine = -1;
-                for (int i = all.Length - 1; i >= 0 && lastLine < 0; i--)
-                {
-                    lastLine = times[i];
-                }
-
-                if (lastLine >= 0 && Earlier(times[last], lastLine) > PreviousRunEndSeconds)
-                {
-                    first = -1;
-                }
-            }
+            LogLine[] lines = ReadLines(log);
+            SessionWindow window = FindEnd(lines, previousRun);
+            int anchor = window.First < 0 ? log.Length : lines[window.First].Offset;
             int from;
             int to;
-            if (first < 0)
+            if (window.First < 0)
             {
                 // No end in sight: the log simply stops, and its last lines are what there is.
                 from = Math.Max(0, log.Length - before - after);
@@ -220,15 +85,15 @@ namespace SyncGuard.Logic
             }
             else
             {
-                from = Math.Max(0, starts[first] - before);
-                to = Math.Min(log.Length, starts[first] + after);
+                from = Math.Max(0, anchor - before);
+                to = Math.Min(log.Length, anchor + after);
             }
 
             // Whole lines only.
             if (from > 0)
             {
                 int next = log.IndexOf('\n', from);
-                from = next < 0 || next + 1 > (first >= 0 ? starts[first] : log.Length) ? from : next + 1;
+                from = next < 0 || next + 1 > anchor ? from : next + 1;
             }
 
             if (to < log.Length)
@@ -252,41 +117,6 @@ namespace SyncGuard.Logic
             return text.ToString();
         }
 
-        // The end of a session is the last cluster of lines about leaving; a log can hold earlier ones too.
-        private static void FindEnd(string[] lines, double[] times, out int first, out int last)
-        {
-            last = -1;
-            for (int i = lines.Length - 1; i >= 0; i--)
-            {
-                if (IsEndLine(lines[i]))
-                {
-                    last = i;
-                    break;
-                }
-            }
-
-            first = last;
-            for (int i = last - 1; i >= 0 && last >= 0; i--)
-            {
-                bool rejoinDrop = lines[i].IndexOf("the connection broke (", StringComparison.Ordinal) >= 0;
-                double window = rejoinDrop ? RejoinClusterSeconds : EndClusterSeconds;
-                if (times[i] >= 0 && Earlier(times[i], times[last]) > window)
-                {
-                    if (!rejoinDrop)
-                    {
-                        continue;
-                    }
-
-                    break;
-                }
-
-                if (IsEndLine(lines[i]))
-                {
-                    first = i;
-                }
-            }
-        }
-
         /// <summary>One or two lines for the game log.</summary>
         public static string Headline(LogFindings? host, LogFindings? client, string hostName, string clientName, Translations strings)
         {
@@ -298,51 +128,51 @@ namespace SyncGuard.Logic
             string hostName, string clientName, int sessionTick, Translations strings)
         {
             var text = new StringBuilder();
-            text.Append(strings.Get("SessionEnd.Title")).Append('\n');
-            text.Append(strings.Format("SessionEnd.SessionDetails", sessionTick, hostName, clientName));
+            text.Append(strings.Get(SessionEndText.Title)).Append('\n');
+            text.Append(strings.Format(SessionEndText.SessionDetails, sessionTick, hostName, clientName));
             if (client != null && client.PreviousRun)
             {
-                text.Append(strings.Get("SessionEnd.ClientPreviousRun"));
+                text.Append(strings.Get(SessionEndText.ClientPreviousRun));
             }
 
             if (host != null && host.PreviousRun)
             {
-                text.Append(strings.Get("SessionEnd.HostPreviousRun"));
+                text.Append(strings.Get(SessionEndText.HostPreviousRun));
             }
 
-            text.Append('\n').Append(strings.Get("SessionEnd.Summary"));
+            text.Append('\n').Append(strings.Get(SessionEndText.Summary));
             foreach (string line in Conclude(host, client, hostName, clientName, strings))
             {
                 text.Append("   ").Append(line).Append('\n');
             }
 
-            AppendLog(text, client, strings.Format("SessionEnd.ClientLog", clientName), strings);
-            AppendLog(text, host, strings.Format("SessionEnd.HostLog", hostName), strings);
+            AppendLog(text, client, strings.Format(SessionEndText.ClientLog, clientName), strings);
+            AppendLog(text, host, strings.Format(SessionEndText.HostLog, hostName), strings);
 
-            text.Append('\n').Append(strings.Get("SessionEnd.Journals"));
+            text.Append('\n').Append(strings.Get(SessionEndText.Journals));
             if (verdict == null || hostJournal == null || clientJournal == null)
             {
-                text.Append(strings.Get("SessionEnd.MissingJournals"));
+                text.Append(strings.Get(SessionEndText.MissingJournals));
                 return text.ToString();
             }
 
             int hostEnd = hostJournal.Until >= 0 ? hostJournal.Until : hostJournal.LastTick;
             int clientEnd = clientJournal.Until >= 0 ? clientJournal.Until : clientJournal.LastTick;
-            text.Append(strings.Format("SessionEnd.JournalEndTicks", hostEnd, clientEnd));
+            text.Append(strings.Format(SessionEndText.JournalEndTicks, hostEnd, clientEnd));
             if (!verdict.Comparable)
             {
-                text.Append(strings.Format("SessionEnd.ComparisonFailed", verdict.Problem));
+                text.Append(strings.Format(SessionEndText.ComparisonFailed, verdict.Problem));
                 return text.ToString();
             }
 
             if (verdict.FirstTick < 0)
             {
-                text.Append(strings.Format("SessionEnd.MatchingEvents", verdict.FromTick, verdict.ToTick));
+                text.Append(strings.Format(SessionEndText.MatchingEvents, verdict.FromTick, verdict.ToTick));
                 return text.ToString();
             }
 
             int endTick = Math.Min(hostEnd, clientEnd);
-            text.Append(strings.Get("SessionEnd.SimulationDiverged"));
+            text.Append(strings.Get(SessionEndText.SimulationDiverged));
             text.Append(TraceReport.Render(verdict, hostJournal, clientJournal, hostName, clientName, endTick, strings, sessionEnd: true));
             return text.ToString();
         }

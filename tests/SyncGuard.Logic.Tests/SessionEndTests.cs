@@ -197,6 +197,48 @@ namespace SyncGuard.Logic.Tests
             Check.Equal<string?>("ApplicationQuit", SessionEndReport.Read(quit).DisconnectCause, "an end at the very end of the log is");
         }
 
+        public static void TestPreviousRunUsesTheSameCutoffForExcerptAndDiagnosis()
+        {
+            string start = SessionEndReport.Header(9, 17, previousRun: true, "0.8.0") + "\r\n"
+                + "[17.11.2026 23:59:50:000 - Net][Message]: OnDisconnected() cause=ClientTimeout\r\n"
+                + new string('x', 200) + "\r\n";
+            string boundary = start + "[18.11.2026 00:00:05:000 - Net][Message]: last line\r\n";
+            string stale = boundary.Replace("05:000", "05:001");
+
+            Check.Equal("ClientTimeout", SessionEndReport.Read(boundary).DisconnectCause, "exactly fifteen seconds");
+            Check.True(SessionEndReport.Excerpt(boundary, 30, 70, previousRun: true).Contains("OnDisconnected"),
+                "include the disconnect at the cutoff");
+            Check.True(SessionEndReport.Read(stale).DisconnectCause == null, "the earlier session is stale");
+            Check.True(!SessionEndReport.Excerpt(stale, 30, 70, previousRun: true).Contains("OnDisconnected"),
+                "excerpt ends at the last line instead");
+        }
+
+        public static void TestRejoinWindowRetainsTheFirstStopAndTheExplicitDisconnectCause()
+        {
+            const string log = "[17.11.2026 13:00:00:000 - Net][Message]: the connection broke (ClientTimeout)\n"
+                + "[17.11.2026 13:03:10:000 - Net][Message]: [NetGame.StopPlaying] reason=Lost\n"
+                + "[17.11.2026 13:03:11:000 - Net][Message]: OnDisconnected() cause=ServerTimeout\n"
+                + "[17.11.2026 13:03:15:000 - Net][Message]: [NetGame.StopPlaying] reason=Cleanup\n";
+            LogFindings findings = SessionEndReport.Read(log);
+            Check.Equal("13:00:00", findings.EndTime, "a rejoin attempt can span 195 seconds");
+            Check.Equal("ServerTimeout", findings.DisconnectCause, "network callback overrides the earlier hint");
+            Check.Equal("Lost", findings.StopReason, "the second stop only describes cleanup");
+
+            findings = SessionEndReport.Read(log.Replace("13:03:15:000", "13:03:15:001"));
+            Check.Equal("13:03:11", findings.EndTime, "other end markers have a five-second window");
+        }
+
+        public static void TestExceptionWindowIncludesExactlyOneMinuteBeforeMidnight()
+        {
+            const string log = "[17.11.2026 23:58:59:999 - Default][Exception]:\nTooEarly\n   at A.Old()\n"
+                + "[17.11.2026 23:59:00:000 - Default][Exception]:\nAtLimit\n   at A.Record()\n"
+                + "[18.11.2026 00:00:00:000 - Net][Message]: [OnPlayerLeftRoom] 2\n"
+                + "[18.11.2026 00:00:00:001 - Default][Exception]:\nTooLate\n   at A.After()\n";
+            LogFindings findings = SessionEndReport.Read(log);
+            Check.Equal(1, findings.ExceptionCount, "one in the preceding minute");
+            Check.Equal("AtLimit @ A.Record", findings.Exceptions[0].Key, "exception at the boundary");
+        }
+
         public static void TestASessionTheHostEndedItselfIsNotCalledADrop()
         {
             string hostLog =

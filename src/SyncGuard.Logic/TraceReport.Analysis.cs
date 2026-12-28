@@ -1,104 +1,146 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Text;
 
 namespace SyncGuard.Logic
 {
     public static partial class TraceReport
     {
-        // What the first difference means, in words.
+        // The log and the full report share the same explanation. Keep the likely cause
+        // even when only the first few supporting lines fit in the log.
         private static List<string> Conclude(
-            TickDifference first, TraceVerdict verdict, TraceJournal? host, TraceJournal? client, string hostName, string clientName, Translations strings, out int causeLine)
+            TraceVerdict verdict, string hostName, string clientName, Translations strings,
+            TraceJournal? host = null, TraceJournal? client = null, int evidenceLimit = int.MaxValue)
         {
-            causeLine = -1;
+            TickDifference first = verdict.Differences[0];
             var lines = new List<string>();
-            List<TraceEvent> hostOrphans = OrphanIds(first.HostTick);
-            List<TraceEvent> clientOrphans = OrphanIds(first.ClientTick);
-            bool hostTook = hostOrphans.Count > clientOrphans.Count;
-            List<TraceEvent> extra = hostOrphans.Count != clientOrphans.Count
-                ? Extra(hostTook ? hostOrphans : clientOrphans, hostTook ? clientOrphans : hostOrphans)
-                : new List<TraceEvent>();
-            if (extra.Count > 0 && (first.Loading
-                || OrphanStartsDivergence(hostTook ? first.HostTick : first.ClientTick, hostTook ? first.ClientTick : first.HostTick, extra[0])))
+            var (extraIds, fromHost) = ExtraOrphanIds(first);
+            if (extraIds.Count > 0)
             {
-                // The commonest way two machines part: one of them takes ids from the synchronized stream for
-                // something that is not part of the shared game, and from then on every new id differs.
-                string taker = hostTook ? hostName : clientName;
-                string other = hostTook ? clientName : hostName;
-                var ids = new List<string>();
-                string? stack = null;
-                foreach (TraceEvent item in extra)
-                {
-                    ids.Add(IdOf(item));
-                    stack ??= (hostTook ? host : client)?.Stack(item.Site);
-                }
-
-                lines.Add(strings.Format("Trace.ExtraIds", taker, extra.Count, other, string.Join(", ", ids)));
-                lines.Add(strings.Get("Trace.IdShift"));
-                if (host != null || client != null)
-                {
-                    lines.Add(stack != null
-                        ? strings.Format("Trace.IdSource", Origin(stack))
-                        : strings.Get("Trace.NoIdStack"));
-                }
-            }
-            else if (first.OnlyClient.Count == 0)
-            {
-                lines.Add(strings.Format("Trace.ExclusiveEvent", hostName, clientName, Short(first.OnlyHost[0])));
-            }
-            else if (first.OnlyHost.Count == 0)
-            {
-                lines.Add(strings.Format("Trace.ExclusiveEvent", clientName, hostName, Short(first.OnlyClient[0])));
-            }
-            else if (first.OnlyHost[0].Key == first.OnlyClient[0].Key)
-            {
-                lines.Add(strings.Format("Trace.EventOrder", Short(first.OnlyHost[0])));
-            }
-            else if (Subject(first.OnlyHost[0]) == Subject(first.OnlyClient[0]))
-            {
-                lines.Add(strings.Format("Trace.DifferentValues", Subject(first.OnlyHost[0])));
-                string fields = DifferentFields(first.OnlyHost[0].Text, first.OnlyClient[0].Text, hostName, clientName);
-                if (fields.Length > 0)
-                {
-                    lines.Add(fields);
-                }
-
-                foreach (string calculation in DifferentCalculations(first, hostName, clientName))
-                {
-                    lines.Add(strings.Format("Trace.EarlierCalculation", calculation));
-                }
-
-                lines.Add(strings.Get("Trace.EarlierInputs"));
+                AddIdShift(lines, extraIds, fromHost ? hostName : clientName, fromHost ? clientName : hostName,
+                    fromHost ? host : client, strings);
             }
             else
             {
-                lines.Add(strings.Format("Trace.DifferentEvents",
-                    hostName, Short(first.OnlyHost[0]), clientName, Short(first.OnlyClient[0])));
+                AddEventDifference(lines, first, hostName, clientName, strings);
             }
 
             string? foreign = Foreign(first.OnlyHost, host) ?? Foreign(first.OnlyClient, client);
             if (foreign != null)
             {
-                lines.Add(strings.Format("Trace.ExternalCode", foreign));
+                lines.Add(strings.Format(TraceText.ExternalCode, foreign));
             }
 
             int hostSuspectCount = verdict.TotalHostSuspects > 0 ? verdict.TotalHostSuspects : verdict.HostSuspects.Count;
             int clientSuspectCount = verdict.TotalClientSuspects > 0 ? verdict.TotalClientSuspects : verdict.ClientSuspects.Count;
             if (hostSuspectCount + clientSuspectCount > 0)
             {
-                lines.Add(strings.Format("Trace.OutsideChangeCounts", hostName, hostSuspectCount, clientName, clientSuspectCount));
+                lines.Add(strings.Format(TraceText.OutsideChangeCounts, hostName, hostSuspectCount, clientName, clientSuspectCount));
+            }
+
+            if (lines.Count > evidenceLimit)
+            {
+                lines.RemoveRange(evidenceLimit, lines.Count - evidenceLimit);
             }
 
             if (LikelyCause(first, verdict, out TraceEvent cause, out bool onHost))
             {
-                causeLine = lines.Count;
                 string? stack = (onHost ? host : client)?.Stack(cause.Site);
-                lines.Add(strings.Format("Trace.LikelyCause", onHost ? hostName : clientName, cause.Tick, Short(cause),
-                    stack != null ? strings.Format("Trace.CauseSource", Origin(stack)) : string.Empty));
+                lines.Add(strings.Format(TraceText.LikelyCause, onHost ? hostName : clientName, cause.Tick, Short(cause),
+                    stack != null ? strings.Format(TraceText.CauseSource, Origin(stack)) : string.Empty));
             }
 
             return lines;
+        }
+
+        // Extra IDs matter only when they explain the first divergence. An earlier
+        // difference in the simulation can itself change how many IDs get drawn.
+        private static (List<TraceEvent> Ids, bool FromHost) ExtraOrphanIds(TickDifference first)
+        {
+            List<TraceEvent> host = OrphanIds(first.HostTick);
+            List<TraceEvent> client = OrphanIds(first.ClientTick);
+            if (host.Count == client.Count)
+            {
+                return (new List<TraceEvent>(), false);
+            }
+
+            bool fromHost = host.Count > client.Count;
+            List<TraceEvent> extra = fromHost ? Extra(host, client) : Extra(client, host);
+            if (!first.Loading && extra.Count > 0)
+            {
+                List<TraceEvent> taker = fromHost ? first.HostTick : first.ClientTick;
+                List<TraceEvent> other = fromHost ? first.ClientTick : first.HostTick;
+                if (!OrphanStartsDivergence(taker, other, extra[0]))
+                {
+                    extra.Clear();
+                }
+            }
+
+            return (extra, fromHost);
+        }
+
+        private static void AddIdShift(
+            List<string> lines, List<TraceEvent> extra, string taker, string other, TraceJournal? journal, Translations strings)
+        {
+            var ids = new List<string>();
+            string? stack = null;
+            foreach (TraceEvent item in extra)
+            {
+                ids.Add(IdOf(item));
+                stack ??= journal?.Stack(item.Site);
+            }
+
+            lines.Add(strings.Format(TraceText.ExtraIds, taker, extra.Count, other, string.Join(", ", ids)));
+            lines.Add(strings.Get(TraceText.IdShift));
+            if (journal != null)
+            {
+                lines.Add(stack != null
+                    ? strings.Format(TraceText.IdSource, Origin(stack))
+                    : strings.Get(TraceText.NoIdStack));
+            }
+        }
+
+        private static void AddEventDifference(
+            List<string> lines, TickDifference first, string hostName, string clientName, Translations strings)
+        {
+            if (first.OnlyClient.Count == 0)
+            {
+                lines.Add(strings.Format(TraceText.ExclusiveEvent, hostName, clientName, Short(first.OnlyHost[0])));
+                return;
+            }
+            if (first.OnlyHost.Count == 0)
+            {
+                lines.Add(strings.Format(TraceText.ExclusiveEvent, clientName, hostName, Short(first.OnlyClient[0])));
+                return;
+            }
+
+            TraceEvent host = first.OnlyHost[0];
+            TraceEvent client = first.OnlyClient[0];
+            if (host.Key == client.Key)
+            {
+                lines.Add(strings.Format(TraceText.EventOrder, Short(host)));
+                return;
+            }
+
+            string subject = Subject(host);
+            if (subject != Subject(client))
+            {
+                lines.Add(strings.Format(TraceText.DifferentEvents, hostName, Short(host), clientName, Short(client)));
+                return;
+            }
+
+            lines.Add(strings.Format(TraceText.DifferentValues, subject));
+            string fields = DifferentFields(host.Text, client.Text, hostName, clientName);
+            if (fields.Length > 0)
+            {
+                lines.Add(fields);
+            }
+
+            foreach (string calculation in DifferentCalculations(first, hostName, clientName))
+            {
+                lines.Add(strings.Format(TraceText.EarlierCalculation, calculation));
+            }
+
+            lines.Add(strings.Get(TraceText.EarlierInputs));
         }
 
         // Ids drawn on a tick that no fact or entity recorded on that tick carries.

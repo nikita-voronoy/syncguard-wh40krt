@@ -43,59 +43,14 @@ namespace SyncGuard.Diagnostics
                 text.Append("game: ").Append(GameApi.GameVersionText).Append('\n');
                 text.Append("this machine is the ").Append(GameApi.IsHost ? "host" : "client").Append("\n\n");
 
-                foreach (string line in summary)
-                {
-                    text.Append(line).Append('\n');
-                }
-
+                AppendLines(text, summary);
                 text.Append("\n== Fixes active in this session ==\n").Append(FixRegistry.Describe());
                 text.Append("\n== Players, mods, DLC ==\n").Append(Preflight.LastText);
-
-                PatchAudit.Invalidate();
-                text.Append("\n== Code mods on this machine (Harmony owners) ==\n");
-                foreach (OwnerSummary owner in PatchAudit.Owners())
-                {
-                    text.Append("  ").Append(owner.Owner).Append(": ").Append(owner.Methods).Append(" methods, ")
-                        .Append(owner.Gameplay).Append(" outside UI/visual code, ").Append(owner.Transpilers).Append(" rewritten\n");
-                }
-
-                List<string> netPatches = PatchAudit.NetCriticalPatchedByOthers();
-                if (netPatches.Count > 0)
-                {
-                    text.Append("\n== Networking and hashing methods patched by other mods ==\n");
-                    foreach (string line in netPatches)
-                    {
-                        text.Append("  ").Append(line).Append('\n');
-                    }
-                }
-
-                List<string> logicPatches = PatchAudit.GameplayPatchedByOthers();
-                if (logicPatches.Count > 0)
-                {
-                    text.Append("\n== Game logic patched by other mods on this machine (").Append(logicPatches.Count).Append(" methods) ==\n");
-                    foreach (string line in logicPatches)
-                    {
-                        text.Append("  ").Append(line).Append('\n');
-                    }
-                }
-
+                AppendPatches(text);
                 text.Append("\n== Units: stats with modifiers, and buffs (not part of the state hash) ==\n").Append(UnitSheet.Build());
-
                 if (digest != null)
                 {
-                    text.Append("\n== State digest at tick ").Append(digest.Table.Tick).Append(" (").Append(digest.Table.Count)
-                        .Append(" pieces) ==\n");
-                    var rows = new List<string>(digest.Table.Count);
-                    foreach (KeyValuePair<ulong, ulong> entry in digest.Table.Entries)
-                    {
-                        rows.Add(digest.Label(entry.Key) + " = " + entry.Value.ToString("x16", CultureInfo.InvariantCulture));
-                    }
-
-                    rows.Sort(StringComparer.Ordinal);
-                    foreach (string row in rows)
-                    {
-                        text.Append("  ").Append(row).Append('\n');
-                    }
+                    AppendDigest(text, digest);
                 }
 
                 File.WriteAllText(OwnReport(folder), text.ToString(), new UTF8Encoding(false));
@@ -106,6 +61,53 @@ namespace SyncGuard.Diagnostics
             {
                 Log.Error("Could not write the desync report", e);
                 return null;
+            }
+        }
+
+        private static void AppendPatches(StringBuilder text)
+        {
+            PatchAudit.Invalidate();
+            text.Append("\n== Code mods on this machine (Harmony owners) ==\n");
+            foreach (OwnerSummary owner in PatchAudit.Owners())
+            {
+                text.Append("  ").Append(owner.Owner).Append(": ").Append(owner.Methods).Append(" methods, ")
+                    .Append(owner.Gameplay).Append(" outside UI/visual code, ").Append(owner.Transpilers).Append(" rewritten\n");
+            }
+
+            List<string> netPatches = PatchAudit.NetCriticalPatchedByOthers();
+            if (netPatches.Count > 0)
+            {
+                text.Append("\n== Networking and hashing methods patched by other mods ==\n");
+                AppendLines(text, netPatches, "  ");
+            }
+
+            List<string> logicPatches = PatchAudit.GameplayPatchedByOthers();
+            if (logicPatches.Count > 0)
+            {
+                text.Append("\n== Game logic patched by other mods on this machine (").Append(logicPatches.Count).Append(" methods) ==\n");
+                AppendLines(text, logicPatches, "  ");
+            }
+        }
+
+        private static void AppendDigest(StringBuilder text, LocalDigest digest)
+        {
+            text.Append("\n== State digest at tick ").Append(digest.Table.Tick).Append(" (").Append(digest.Table.Count)
+                .Append(" pieces) ==\n");
+            var rows = new List<string>(digest.Table.Count);
+            foreach (KeyValuePair<ulong, ulong> entry in digest.Table.Entries)
+            {
+                rows.Add(digest.Label(entry.Key) + " = " + entry.Value.ToString("x16", CultureInfo.InvariantCulture));
+            }
+
+            rows.Sort(StringComparer.Ordinal);
+            AppendLines(text, rows, "  ");
+        }
+
+        private static void AppendLines(StringBuilder text, List<string> lines, string indent = "")
+        {
+            foreach (string line in lines)
+            {
+                text.Append(indent).Append(line).Append('\n');
             }
         }
 
@@ -125,10 +127,7 @@ namespace SyncGuard.Diagnostics
             try
             {
                 var text = new StringBuilder("\n");
-                foreach (string line in lines)
-                {
-                    text.Append(line).Append('\n');
-                }
+                AppendLines(text, lines);
 
                 File.AppendAllText(OwnReport(folder), text.ToString(), new UTF8Encoding(false));
             }

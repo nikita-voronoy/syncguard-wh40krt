@@ -12,9 +12,19 @@ namespace SyncGuard.Core
     /// <summary>Drawn inside UMM's own scroll view. Only edit settings between sessions.</summary>
     internal static partial class SettingsMenu
     {
+        // Keep the order in sync with TabLabels. Nexus shows Reload in the last slot.
+        private enum Tab
+        {
+            Play,
+            Coop,
+            Reports,
+            Fixes,
+            Updates,
+        }
+
         private static Translations? _tabLanguage;
         private static string[] _tabs = Array.Empty<string>();
-        private static int _tab;
+        private static Tab _tab;
         private static bool _changed;
         private static bool _saveFailed;
 
@@ -41,7 +51,7 @@ namespace SyncGuard.Core
         {
             ReadFailed = true;
             entry.OnSaveGUI = null;
-            entry.OnGUI = _ => GUILayout.Label(L10n.Current.Get("Menu.ReadFailed"));
+            entry.OnGUI = _ => GUILayout.Label(L10n.Current.Get(MenuText.ReadFailed));
         }
 
         public static void SaveChanges(UnityModManager.ModEntry entry)
@@ -65,12 +75,12 @@ namespace SyncGuard.Core
             {
                 _tabs = new[]
                 {
-                    strings.Get("Menu.Tab.Play"), strings.Get("Menu.Tab.Coop"), strings.Get("Menu.Tab.Reports"),
-                    strings.Get("Menu.Tab.Fixes"),
+                    strings.Get(MenuText.TabPlay), strings.Get(MenuText.TabCoop), strings.Get(MenuText.TabReports),
+                    strings.Get(MenuText.TabFixes),
 #if NEXUS
-                    strings.Get("Menu.Tab.Reload")
+                    strings.Get(MenuText.TabReload)
 #else
-                    strings.Get("Menu.Tab.Updates")
+                    strings.Get(MenuText.TabUpdates)
 #endif
                 };
                 _tabLanguage = strings;
@@ -80,90 +90,35 @@ namespace SyncGuard.Core
 
         private static void Draw(UnityModManager.ModEntry entry)
         {
-            Settings s = Main.Settings;
+            Settings settings = Main.Settings;
             bool locked = GameApi.InRoom || Rejoin.Reconnecting
                 || (Game.HasInstance && Game.Instance?.CurrentlyLoadedArea is BlueprintSpaceCombatArea);
             bool enabled = GUI.enabled;
             _changed = false;
             var strings = L10n.Current;
-            _tab = GUILayout.SelectionGrid(_tab, TabLabels(strings), 3);
+            _tab = (Tab)GUILayout.SelectionGrid((int)_tab, TabLabels(strings), 3);
             GUILayout.Space(6);
-            if (locked)
-            {
-                GUILayout.Label(strings.Get("Menu.Locked"));
-            }
-            else
-            {
-                GUILayout.Label(strings.Get("Menu.Autosave"));
-            }
+            GUILayout.Label(strings.Get(locked ? MenuText.Locked : MenuText.Autosave));
 
             try
             {
                 GUI.enabled = enabled && !locked;
                 switch (_tab)
                 {
-                    case 0:
-                        Toggle(ref s.Fixes, strings.Get("Menu.Fixes"));
-                        GUILayout.Space(6);
-                        GUILayout.BeginVertical(GUI.skin.box);
-                        Toggle(ref s.AskSkipSpaceCombat, strings.Get("Menu.AskSkipSpaceCombat"));
-                        var wrap = new GUIStyle(GUI.skin.label) { wordWrap = true };
-                        GUILayout.Label(strings.Get("Menu.SpaceBattleHelp"), wrap);
-                        GUILayout.Label(strings.Get("Menu.SpaceBattleCoop"), wrap);
-                        if (!s.Fixes)
-                        {
-                            GUILayout.Label(strings.Get("Menu.RequiresFixes"));
-                        }
-                        GUILayout.EndVertical();
+                    case Tab.Play:
+                        DrawPlay(settings, strings);
                         break;
-                    case 1:
-                        Toggle(ref s.AutoResync, strings.Get("Menu.AutoResync"));
-                        Toggle(ref s.Rejoin, strings.Get("Menu.Rejoin"));
-                        Number(ref s.RejoinWaitSeconds, 0, 60, strings.Get("Menu.RejoinWaitSeconds"));
-                        Toggle(ref s.RememberRoles, strings.Get("Menu.RememberRoles"));
-                        Toggle(ref s.FastSaveTransfer, strings.Get("Menu.FastSaveTransfer"));
-                        Toggle(ref s.ShareSaves, strings.Get("Menu.ShareSaves"));
-                        Toggle(ref s.Preflight, strings.Get("Menu.Preflight"));
-#if NEXUS
-                        GUILayout.Label(strings.Get("Menu.SharingHelp"));
-#endif
+                    case Tab.Coop:
+                        DrawCoop(settings, strings);
                         break;
-                    case 2:
-                        Toggle(ref s.DesyncReports, strings.Get("Menu.DesyncReports"));
-                        Number(ref s.KeepReports, 1, 100, strings.Get("Menu.KeepReports"));
-                        Toggle(ref s.StateDump, strings.Get("Menu.StateDump"));
-                        Toggle(ref s.Trace, strings.Get("Menu.Trace"));
-                        Toggle(ref s.TraceStacks, strings.Get("Menu.TraceStacks"));
-                        Toggle(ref s.SessionEndReports, strings.Get("Menu.SessionEndReports"));
-                        Toggle(ref s.Verbose, strings.Get("Menu.Verbose"));
-                        GUILayout.Space(6);
-                        Toggle(ref s.ShareDigests, strings.Get("Menu.ShareDigests"));
-                        Toggle(ref s.SendToHost, strings.Get("Menu.SendToHost"));
-                        GUILayout.Label(strings.Get("Menu.LogPrivacy"));
-#if NEXUS
-                        GUILayout.Label(strings.Get("Menu.SessionLogSharing"));
-#endif
-                        Toggle(ref s.CollectOnHost, strings.Get("Menu.CollectOnHost"));
+                    case Tab.Reports:
+                        DrawReports(settings, strings);
                         break;
-                    case 3:
-                        DrawFixes(s, strings);
+                    case Tab.Fixes:
+                        DrawFixes(settings, strings);
                         break;
-                    case 4:
-#if !NEXUS
-                        DrawUpdates(s, strings);
-                        GUILayout.Space(10);
-#else
-                        GUILayout.Label(strings.Get("Menu.ManualReload"));
-#endif
-                        Toggle(ref s.HotReload, strings.Get("Menu.HotReload"));
-                        Toggle(ref s.HotReloadNotice, strings.Get("Menu.HotReloadNotice"));
-#if !NEXUS
-                        Toggle(ref s.ShareUpdates, strings.Get("Menu.ShareUpdates"));
-                        GUI.enabled = enabled && !locked && GitHubUpdates.AllowPeers;
-                        Toggle(ref s.AcceptUpdates, strings.Get("Menu.AcceptUpdates"));
-                        GUI.enabled = enabled && !locked;
-                        GUILayout.Label(strings.Get("Menu.UpdatesRequireReload"));
-#endif
+                    case Tab.Updates:
+                        DrawReloadSettings(settings, strings);
                         break;
                 }
             }
@@ -175,18 +130,98 @@ namespace SyncGuard.Core
             if (_changed)
             {
                 SaveChanges(entry);
-                Log.Verbose = s.Verbose;
-                if (s.Trace && RecorderHooks.Installed == 0)
+                Log.Verbose = settings.Verbose;
+                if (settings.Trace && RecorderHooks.Installed == 0)
                 {
-                    try { RecorderHooks.Install(); }
-                    catch (Exception e) { Log.Error("Could not enable event recording", e); }
+                    EnableRecorder();
                 }
             }
 
             if (_saveFailed)
             {
-                GUILayout.Label(strings.Get("Menu.SaveFailed"));
+                GUILayout.Label(strings.Get(MenuText.SaveFailed));
             }
+        }
+
+        private static void EnableRecorder()
+        {
+            try
+            {
+                RecorderHooks.Install();
+            }
+            catch (Exception e)
+            {
+                Log.Error("Could not enable event recording", e);
+            }
+        }
+
+        private static void DrawPlay(Settings settings, Translations strings)
+        {
+            Toggle(ref settings.Fixes, strings.Get(MenuText.Fixes));
+            GUILayout.Space(6);
+            GUILayout.BeginVertical(GUI.skin.box);
+            Toggle(ref settings.AskSkipSpaceCombat, strings.Get(MenuText.AskSkipSpaceCombat));
+            var wrap = new GUIStyle(GUI.skin.label) { wordWrap = true };
+            GUILayout.Label(strings.Get(MenuText.SpaceBattleHelp), wrap);
+            GUILayout.Label(strings.Get(MenuText.SpaceBattleCoop), wrap);
+            if (!settings.Fixes)
+            {
+                GUILayout.Label(strings.Get(MenuText.RequiresFixes));
+            }
+            GUILayout.EndVertical();
+        }
+
+        private static void DrawCoop(Settings settings, Translations strings)
+        {
+            Toggle(ref settings.AutoResync, strings.Get(MenuText.AutoResync));
+            Toggle(ref settings.Rejoin, strings.Get(MenuText.Rejoin));
+            Number(ref settings.RejoinWaitSeconds, 0, 60, strings.Get(MenuText.RejoinWaitSeconds));
+            Toggle(ref settings.RememberRoles, strings.Get(MenuText.RememberRoles));
+            Toggle(ref settings.FastSaveTransfer, strings.Get(MenuText.FastSaveTransfer));
+            Toggle(ref settings.ShareSaves, strings.Get(MenuText.ShareSaves));
+            Toggle(ref settings.Preflight, strings.Get(MenuText.Preflight));
+#if NEXUS
+            GUILayout.Label(strings.Get(MenuText.SharingHelp));
+#endif
+        }
+
+        private static void DrawReports(Settings settings, Translations strings)
+        {
+            Toggle(ref settings.DesyncReports, strings.Get(MenuText.DesyncReports));
+            Number(ref settings.KeepReports, 1, 100, strings.Get(MenuText.KeepReports));
+            Toggle(ref settings.StateDump, strings.Get(MenuText.StateDump));
+            Toggle(ref settings.Trace, strings.Get(MenuText.Trace));
+            Toggle(ref settings.TraceStacks, strings.Get(MenuText.TraceStacks));
+            Toggle(ref settings.SessionEndReports, strings.Get(MenuText.SessionEndReports));
+            Toggle(ref settings.Verbose, strings.Get(MenuText.Verbose));
+            GUILayout.Space(6);
+            Toggle(ref settings.ShareDigests, strings.Get(MenuText.ShareDigests));
+            Toggle(ref settings.SendToHost, strings.Get(MenuText.SendToHost));
+            GUILayout.Label(strings.Get(MenuText.LogPrivacy));
+#if NEXUS
+            GUILayout.Label(strings.Get(MenuText.SessionLogSharing));
+#endif
+            Toggle(ref settings.CollectOnHost, strings.Get(MenuText.CollectOnHost));
+        }
+
+        private static void DrawReloadSettings(Settings settings, Translations strings)
+        {
+#if !NEXUS
+            DrawUpdates(settings, strings);
+            GUILayout.Space(10);
+#else
+            GUILayout.Label(strings.Get(MenuText.ManualReload));
+#endif
+            Toggle(ref settings.HotReload, strings.Get(MenuText.HotReload));
+            Toggle(ref settings.HotReloadNotice, strings.Get(MenuText.HotReloadNotice));
+#if !NEXUS
+            Toggle(ref settings.ShareUpdates, strings.Get(MenuText.ShareUpdates));
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && GitHubUpdates.AllowPeers;
+            Toggle(ref settings.AcceptUpdates, strings.Get(MenuText.AcceptUpdates));
+            GUI.enabled = enabled;
+            GUILayout.Label(strings.Get(MenuText.UpdatesRequireReload));
+#endif
         }
 
         private static void Toggle(ref bool value, string label)
@@ -218,39 +253,39 @@ namespace SyncGuard.Core
             GUILayout.EndHorizontal();
         }
 
-        private static void DrawFixes(Settings s, Translations strings)
+        private static void DrawFixes(Settings settings, Translations strings)
         {
-            GUILayout.Label(strings.Get("Menu.SharedFixes"));
-            Toggle(ref s.FixFrameIsolation, strings.Get("Menu.FixFrameIsolation"));
-            Toggle(ref s.FixLoadingScreen, strings.Get("Menu.FixLoadingScreen"));
-            Toggle(ref s.FixVisualStreams, strings.Get("Menu.FixVisualStreams"));
-            Toggle(ref s.FixMapHighlightHash, strings.Get("Menu.FixMapHighlightHash"));
-            Toggle(ref s.FixProjectiles, strings.Get("Menu.FixProjectiles"));
-            Toggle(ref s.FixFrustumBounds, strings.Get("Menu.FixFrustumBounds"));
-            Toggle(ref s.FixDeathVisuals, strings.Get("Menu.FixDeathVisuals"));
-            Toggle(ref s.FixAnimationStart, strings.Get("Menu.FixAnimationStart"));
-            Toggle(ref s.FixPauseScreen, strings.Get("Menu.FixPauseScreen"));
-            Toggle(ref s.FixIdleVariants, strings.Get("Menu.FixIdleVariants"));
-            Toggle(ref s.FixWeatherFade, strings.Get("Menu.FixWeatherFade"));
-            Toggle(ref s.FixErrorPath, strings.Get("Menu.FixErrorPath"));
-            Toggle(ref s.FixVirtualPosition, strings.Get("Menu.FixVirtualPosition"));
-            Toggle(ref s.FixAreaTransition, strings.Get("Menu.FixAreaTransition"));
-            Toggle(ref s.FixEntityReveal, strings.Get("Menu.FixEntityReveal"));
-            Toggle(ref s.FixAreaEffectPattern, strings.Get("Menu.FixAreaEffectPattern"));
+            GUILayout.Label(strings.Get(MenuText.SharedFixes));
+            Toggle(ref settings.FixFrameIsolation, strings.Get(MenuText.FixFrameIsolation));
+            Toggle(ref settings.FixLoadingScreen, strings.Get(MenuText.FixLoadingScreen));
+            Toggle(ref settings.FixVisualStreams, strings.Get(MenuText.FixVisualStreams));
+            Toggle(ref settings.FixMapHighlightHash, strings.Get(MenuText.FixMapHighlightHash));
+            Toggle(ref settings.FixProjectiles, strings.Get(MenuText.FixProjectiles));
+            Toggle(ref settings.FixFrustumBounds, strings.Get(MenuText.FixFrustumBounds));
+            Toggle(ref settings.FixDeathVisuals, strings.Get(MenuText.FixDeathVisuals));
+            Toggle(ref settings.FixAnimationStart, strings.Get(MenuText.FixAnimationStart));
+            Toggle(ref settings.FixPauseScreen, strings.Get(MenuText.FixPauseScreen));
+            Toggle(ref settings.FixIdleVariants, strings.Get(MenuText.FixIdleVariants));
+            Toggle(ref settings.FixWeatherFade, strings.Get(MenuText.FixWeatherFade));
+            Toggle(ref settings.FixErrorPath, strings.Get(MenuText.FixErrorPath));
+            Toggle(ref settings.FixVirtualPosition, strings.Get(MenuText.FixVirtualPosition));
+            Toggle(ref settings.FixAreaTransition, strings.Get(MenuText.FixAreaTransition));
+            Toggle(ref settings.FixEntityReveal, strings.Get(MenuText.FixEntityReveal));
+            Toggle(ref settings.FixAreaEffectPattern, strings.Get(MenuText.FixAreaEffectPattern));
             GUILayout.Space(6);
-            GUILayout.Label(strings.Get("Menu.LocalFixes"));
-            Toggle(ref s.FixBundleRace, strings.Get("Menu.FixBundleRace"));
-            Toggle(ref s.FixRespec, strings.Get("Menu.FixRespec"));
-            Toggle(ref s.FixHostAreaLoad, strings.Get("Menu.FixHostAreaLoad"));
-            Toggle(ref s.FixPreviewLeak, strings.Get("Menu.FixPreviewLeak"));
-            Toggle(ref s.FixHitPolicy, strings.Get("Menu.FixHitPolicy"));
-            Toggle(ref s.FixStatOverride, strings.Get("Menu.FixStatOverride"));
-            Toggle(ref s.FixShipWeaponSlot, strings.Get("Menu.FixShipWeaponSlot"));
-            Toggle(ref s.FixPauseRotate, strings.Get("Menu.FixPauseRotate"));
-            Toggle(ref s.FixConditionOverride, strings.Get("Menu.FixConditionOverride"));
-            Toggle(ref s.FixMovementOverride, strings.Get("Menu.FixMovementOverride"));
-            Toggle(ref s.FixAnimationExit, strings.Get("Menu.FixAnimationExit"));
-            Toggle(ref s.FixVendorStart, strings.Get("Menu.FixVendorStart"));
+            GUILayout.Label(strings.Get(MenuText.LocalFixes));
+            Toggle(ref settings.FixBundleRace, strings.Get(MenuText.FixBundleRace));
+            Toggle(ref settings.FixRespec, strings.Get(MenuText.FixRespec));
+            Toggle(ref settings.FixHostAreaLoad, strings.Get(MenuText.FixHostAreaLoad));
+            Toggle(ref settings.FixPreviewLeak, strings.Get(MenuText.FixPreviewLeak));
+            Toggle(ref settings.FixHitPolicy, strings.Get(MenuText.FixHitPolicy));
+            Toggle(ref settings.FixStatOverride, strings.Get(MenuText.FixStatOverride));
+            Toggle(ref settings.FixShipWeaponSlot, strings.Get(MenuText.FixShipWeaponSlot));
+            Toggle(ref settings.FixPauseRotate, strings.Get(MenuText.FixPauseRotate));
+            Toggle(ref settings.FixConditionOverride, strings.Get(MenuText.FixConditionOverride));
+            Toggle(ref settings.FixMovementOverride, strings.Get(MenuText.FixMovementOverride));
+            Toggle(ref settings.FixAnimationExit, strings.Get(MenuText.FixAnimationExit));
+            Toggle(ref settings.FixVendorStart, strings.Get(MenuText.FixVendorStart));
         }
     }
 }

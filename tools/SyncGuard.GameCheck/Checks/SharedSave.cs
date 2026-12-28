@@ -66,6 +66,83 @@ internal static partial class Program
         return false;
     }
 
+    private static void CheckLocalImport(Assembly mod, string folder, string cache)
+    {
+        Type importer = mod.GetType("SyncGuard.Net.LocalSaveImport", true);
+        Type storeType = mod.GetType("SyncGuard.Logic.SaveStore", true);
+        object store = Activator.CreateInstance(storeType, cache);
+        object codec = Activator.CreateInstance(mod.GetType("SyncGuard.Logic.DeflateCodec", true));
+        int notices = 0;
+        Action<string> log = _ => notices++;
+        void Import() => importer.GetMethod("ImportNewest").Invoke(null, new[] { folder, cache, store, codec, log });
+
+        Import();
+        Expect(File.Exists(Path.Combine(cache, "own-save.txt")), "the local slot seeds the transfer cache");
+        Import();
+        Expect(notices == 1, "an unchanged slot is imported once");
+        storeType.GetMethod("Clear").Invoke(store, null);
+        Import();
+        Expect(notices == 2 && Directory.GetFiles(cache, "*.sgo").Length == 1,
+            "a marker left after cache eviction cannot suppress the next import");
+    }
+
+    private static byte[] TransferSharedSave(Assembly mod, ArraySegment<byte> payload, string folder)
+    {
+        const BindingFlags hidden = BindingFlags.Static | BindingFlags.NonPublic;
+        Type transfer = mod.GetType("SyncGuard.Net.SaveTransfer", true);
+        Type holdings = mod.GetType("SyncGuard.Logic.SaveHoldings", true);
+        FieldInfo store = transfer.GetField("_store", hidden);
+        MethodInfo pack = transfer.GetMethod("PackShared", hidden);
+        MethodInfo unpack = transfer.GetMethod("UnpackShared", hidden);
+        var peers = Array.CreateInstance(holdings, 1);
+        peers.SetValue(Activator.CreateInstance(holdings), 0);
+
+        string cache = Path.Combine(folder, "cache");
+        Directory.CreateDirectory(cache);
+        try
+        {
+            CheckLocalImport(mod, folder, Path.Combine(cache, "local"));
+            store.SetValue(null, Activator.CreateInstance(store.FieldType, Path.Combine(cache, "sender")));
+            Expect(pack.Invoke(null, new object[] { payload, peers, false, 1 }) == null,
+                "a tight budget lets the caller retry without previews");
+            object result = pack.Invoke(null, new object[] { payload, peers, false, int.MaxValue });
+            if (result == null)
+            {
+                throw new InvalidOperationException("Expected a difference package for the synthetic save.");
+            }
+
+            byte[] package = (byte[])result.GetType().GetProperty("Package").GetValue(result);
+
+            store.SetValue(null, Activator.CreateInstance(store.FieldType, Path.Combine(cache, "receiver")));
+            object[] args = { package, null };
+            byte[] restored = (byte[])unpack.Invoke(null, args);
+            Expect(args[1] != null, "the receiver rebuilt a difference package");
+            object[] whole = { restored, null };
+            Expect(ReferenceEquals(unpack.Invoke(null, whole), restored) && whole[1] == null,
+                "a whole game archive passes through unchanged");
+
+            Array.Resize(ref package, package.Length - 1);
+            bool refused = false;
+            try
+            {
+                unpack.Invoke(null, new object[] { package, null });
+            }
+            catch (TargetInvocationException e) when (e.InnerException is InvalidDataException)
+            {
+                refused = true;
+            }
+
+            Expect(refused, "the receiver refuses a truncated difference package");
+            Expect(!(bool)transfer.GetProperty("Busy").GetValue(null), "success and failure release all workers");
+            return restored;
+        }
+        finally
+        {
+            store.SetValue(null, null);
+            Directory.Delete(cache, recursive: true);
+        }
+    }
+
     private static void CheckSharedArchive(Assembly mod, string path)
     {
         // Two different, valid grayscale PNGs. No texture creation or live rendering is needed.
@@ -104,7 +181,8 @@ internal static partial class Program
 
         const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
         var shared = (ArraySegment<byte>)archive.GetMethod("Attach", hidden).Invoke(pictures, new object[] { session, true });
-        byte[] received = SavePacker.RepackReceivedSave(shared.ToArray());
+        byte[] restored = TransferSharedSave(mod, shared, Path.GetDirectoryName(path));
+        byte[] received = SavePacker.RepackReceivedSave(restored);
         MethodInfo rename = mod.GetType("SyncGuard.Net.SharedSave", true).GetMethod("Rename", BindingFlags.Static | BindingFlags.NonPublic);
         byte[] copy = (byte[])rename.Invoke(null, new object[] { received, "Peer: Slot" });
 

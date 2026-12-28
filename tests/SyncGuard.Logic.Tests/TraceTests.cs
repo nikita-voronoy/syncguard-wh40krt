@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 
 namespace SyncGuard.Logic.Tests
@@ -361,7 +360,10 @@ namespace SyncGuard.Logic.Tests
                 {
                     var item = new TraceEvent
                     {
-                        Tick = tick, Kind = n % 3 == 0 ? TraceKind.Rng : n % 3 == 1 ? TraceKind.ModAdd : TraceKind.Roll, Flags = Sim, Site = 1 + n % 5,
+                        Tick = tick,
+                        Kind = n % 3 == 0 ? TraceKind.Rng : n % 3 == 1 ? TraceKind.ModAdd : TraceKind.Roll,
+                        Flags = Sim,
+                        Site = 1 + n % 5,
                         Text = "RuleSystem " + (tick * 31 + n).ToString("x8"),
                     };
                     hostRun.Add(item);
@@ -423,12 +425,19 @@ namespace SyncGuard.Logic.Tests
             clientRun.Insert(at + 2, new TraceEvent { Tick = 106, Kind = TraceKind.Roll, Flags = Sim, Text = "RuleDealDamage UnitEntity[Argenta]#8ceb8cac -> UnitEntity[Lacerax]#3a583ca4 {Result=14}" });
             clientRun.Insert(clientRun.FindIndex(e => e.Tick == 103), new TraceEvent
             {
-                Tick = 103, Kind = TraceKind.ModAdd, Flags = TraceFlags.None, Site = 4, Text = "UnitEntity[Lacerax]#3a583ca4 WeaponSkill -15 None <- PreviewBuff",
+                Tick = 103,
+                Kind = TraceKind.ModAdd,
+                Flags = TraceFlags.None,
+                Site = 4,
+                Text = "UnitEntity[Lacerax]#3a583ca4 WeaponSkill -15 None <- PreviewBuff",
             });
             // A change to some other unit is not blamed.
             clientRun.Insert(clientRun.FindIndex(e => e.Tick == 105), new TraceEvent
             {
-                Tick = 105, Kind = TraceKind.ModAdd, Flags = TraceFlags.None, Text = "UnitEntity[Bystander]#77777777 Speed 1 None <- Tooltip",
+                Tick = 105,
+                Kind = TraceKind.ModAdd,
+                Flags = TraceFlags.None,
+                Text = "UnitEntity[Bystander]#77777777 Speed 1 None <- Tooltip",
             });
             TraceJournal host = Journal("host", hostRun);
             TraceJournal client = Journal("client", clientRun);

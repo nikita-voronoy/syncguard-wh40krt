@@ -6,12 +6,9 @@ using Kingmaker.Controllers;
 using Kingmaker.EntitySystem.Persistence;
 using Kingmaker.Networking;
 using Kingmaker.Networking.NetGameFsm;
-using Kingmaker.UI.Common;
 using Photon.Realtime;
 using SyncGuard.Core;
-using SyncGuard.Diagnostics;
 using SyncGuard.Logic;
-using SyncGuard.Recovery;
 using UnityEngine;
 
 namespace SyncGuard.Net
@@ -230,7 +227,7 @@ namespace SyncGuard.Net
                 {
                     // In a 3+ player room, the original host dropped and Photon handed MasterClientId to a client.
                     Log.Warn("[" + Feature + "] the session's host (#" + _initialHostActor + ") is gone; ending the co-op session.");
-                    Tell(L10n.Current.Get("Rejoin.HostLeft"));
+                    Tell(L10n.Current.Get(RejoinText.HostLeft));
                     _initialHostActor = 0;
                     _armed = false;
                     PhotonManager.Instance.StopPlaying("StopPlayingIfLastPlayer");

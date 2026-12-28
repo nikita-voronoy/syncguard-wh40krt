@@ -47,9 +47,15 @@
     <Unzip SourceFiles="$(UmmZip)" DestinationFolder="$(UmmCache)" />
   </Target>
 
+  <Import Project="../../tools/SyncGuard.Generator/ModCatalogs.props" />
+
   <ItemGroup>
     <EmbeddedResource Include="../../LICENSE" LogicalName="SyncGuard.LICENSE" Link="LICENSE" WithCulture="false" />
     <EmbeddedResource Include="Localization/*.xml" LogicalName="SyncGuard.Localization.%(Filename).xml" WithCulture="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AdditionalFiles Include="Fixes/FixCatalog.xml" />
   </ItemGroup>
 
   <ItemGroup>

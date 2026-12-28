@@ -20,6 +20,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../SyncGuard.Generator/TextKeysSource.cs" Link="Generator/TextKeysSource.cs" />
+    <Compile Include="../SyncGuard.Generator/FixCatalogSource.cs" Link="Generator/FixCatalogSource.cs" />
     <Compile Include="../../src/SyncGuard/Core/UpdateKey.cs" Link="Core/UpdateKey.cs" />
     <Compile Include="../../src/SyncGuard.Logic/UpdatePackage.cs" Link="Logic/UpdatePackage.cs" />
   </ItemGroup>

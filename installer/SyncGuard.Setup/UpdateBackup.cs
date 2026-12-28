@@ -182,9 +182,14 @@ namespace SyncGuard.Setup
 
         private static void TryClean(string path)
         {
-            try { Clean(path); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            try
+            {
+                Clean(path);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Cleanup is best effort. A locked backup may be removed on a later run.
+            }
         }
 
         // Even if a player put unrelated files here, never recursively delete them.

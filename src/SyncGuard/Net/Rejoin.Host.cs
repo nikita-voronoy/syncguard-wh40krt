@@ -1,12 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
-using HarmonyLib;
-using Kingmaker.Controllers;
 using Kingmaker.EntitySystem.Persistence;
 using Kingmaker.Networking;
 using Kingmaker.Networking.NetGameFsm;
-using Kingmaker.UI.Common;
 using Photon.Realtime;
 using SyncGuard.Core;
 using SyncGuard.Diagnostics;
@@ -118,14 +114,14 @@ namespace SyncGuard.Net
                         Waiting[actor] = new Wait { Name = name, ReleaseAt = Time.realtimeSinceStartup + wait, LastNotice = (int)wait };
                         Log.Warn("[" + Feature + "] " + name + " lost the connection; the game waits " + (int)wait
                             + " s for the return, then goes on without them (the place stays kept for " + (KeepPlaceMilliseconds / 1000) + " s).");
-                        Tell(L10n.Current.Format("Rejoin.Lost", name, (int)wait));
+                        Tell(L10n.Current.Format(RejoinText.Lost, name, (int)wait));
                         return false;
                     }
 
                     // With more players the game goes on at once; a return later is met with the host's state.
                     Released[actor] = name;
                     Log.Warn("[" + Feature + "] " + name + " lost the connection; the game goes on without them. If their game reconnects, everyone loads the host's state.");
-                    Tell(L10n.Current.Format("Rejoin.Continuing", name));
+                    Tell(L10n.Current.Format(RejoinText.Continuing, name));
                     return true;
                 }
 
@@ -163,7 +159,7 @@ namespace SyncGuard.Net
                     && GameApi.NetState == NetGame.State.Playing)
                 {
                     Log.Warn("[" + Feature + "] the session's host left or lost connection; ending the session.");
-                    Tell(L10n.Current.Get("Rejoin.HostLeft"));
+                    Tell(L10n.Current.Get(RejoinText.HostLeft));
                     _initialHostActor = 0;
                     PhotonManager.Instance.StopPlaying("StopPlayingIfLastPlayer");
                     return;
@@ -207,7 +203,7 @@ namespace SyncGuard.Net
                         TickResend.Accept(actor, ReturnCheckSeconds + 2f);
                         int sent = TickResend.SendCopies(actor);
                         Log.Info("[" + Feature + "] " + wait.Name + " is back; sent the last " + sent + " tick message(s) again so that the game can go on where it stopped.");
-                        Tell(L10n.Current.Format("Rejoin.Returned", wait.Name));
+                        Tell(L10n.Current.Format(RejoinText.Returned, wait.Name));
                         return false;
                     }
 
@@ -223,12 +219,12 @@ namespace SyncGuard.Net
                     if (GameApi.OnlyOneSave)
                     {
                         Log.Warn("[" + Feature + "] " + name + " is back, but single-save (Ironman) difficulty prevents creating a co-op resync save; reload from the lobby to bring them back in.");
-                        Tell(L10n.Current.Format("Rejoin.ReturnedIronman", name));
+                        Tell(L10n.Current.Format(RejoinText.ReturnedIronman, name));
                     }
                     else
                     {
                         Log.Info("[" + Feature + "] " + name + " is back after the game went on without them; loading the host's state for everyone.");
-                        Tell(L10n.Current.Format("Rejoin.ReloadForPlayer", name));
+                        Tell(L10n.Current.Format(RejoinText.ReloadForPlayer, name));
                         Resync.RequestAfterRejoin();
                     }
 
@@ -252,7 +248,7 @@ namespace SyncGuard.Net
                         + sent + " tick message(s) again so that the game can go on where it stopped.");
                     if (_sessionHost)
                     {
-                        Tell(L10n.Current.Format("Rejoin.Reconnected", fastName));
+                        Tell(L10n.Current.Format(RejoinText.Reconnected, fastName));
                     }
 
                     return false;
@@ -380,7 +376,7 @@ namespace SyncGuard.Net
                 else if (left <= wait.LastNotice - 5)
                 {
                     wait.LastNotice = left;
-                    Tell(L10n.Current.Format("Rejoin.StillWaiting", wait.Name, left));
+                    Tell(L10n.Current.Format(RejoinText.StillWaiting, wait.Name, left));
                 }
             }
         }
@@ -427,12 +423,12 @@ namespace SyncGuard.Net
                 if (GameApi.OnlyOneSave)
                 {
                     Log.Warn("[" + Feature + "] the game did not move on after the return of " + back.Name + " (tick " + tick + "), and single-save difficulty prevents creating a co-op resync save.");
-                    Tell(L10n.Current.Get("Rejoin.ResumeFailedIronman"));
+                    Tell(L10n.Current.Get(RejoinText.ResumeFailedIronman));
                 }
                 else
                 {
                     Log.Warn("[" + Feature + "] the game did not move on after the return of " + back.Name + " (tick " + tick + "); going on without them and loading the host's state for everyone.");
-                    Tell(L10n.Current.Get("Rejoin.ResumeFailed"));
+                    Tell(L10n.Current.Get(RejoinText.ResumeFailed));
                     Resync.RequestAfterRejoin();
                 }
             }
@@ -448,7 +444,7 @@ namespace SyncGuard.Net
             Waiting.Remove(actor);
             Released[actor] = wait.Name;
             Log.Warn("[" + Feature + "] " + wait.Name + " is not back (" + why + "): the game goes on without them. If their game reconnects while the place is kept, everyone loads the host's state.");
-            Tell(L10n.Current.Format("Rejoin.WaitExpired", wait.Name));
+            Tell(L10n.Current.Format(RejoinText.WaitExpired, wait.Name));
             RunGameLeave(actor);
         }
 

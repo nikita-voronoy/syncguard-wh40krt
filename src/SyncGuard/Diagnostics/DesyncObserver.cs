@@ -30,41 +30,17 @@ namespace SyncGuard.Diagnostics
     internal static class DesyncObserver
     {
         private const string Feature = "desync";
-        private const int MaxPrintedObjects = 40;
-
-        /// <summary>
-        /// In a session that keeps drifting, the game raises "potential desync" again after every
-        /// quiet spell. Full reports are limited to one per this many ticks (10 seconds). The limit
-        /// is counted in ticks, not wall-clock time, so that every player skips the same incidents
-        /// and the digests they do build stay comparable.
-        /// </summary>
-        private const int MinTicksBetweenReports = 200;
 
         private static readonly HashRing History = new HashRing(512);
         private static readonly List<int> Scratch = new List<int>();
         private static readonly DigestAssembler Assembler = new DigestAssembler();
-        private static readonly List<Incident> Incidents = new List<Incident>();
-        private static readonly List<KeyValuePair<int, DigestTable>> Unmatched = new List<KeyValuePair<int, DigestTable>>();
+        private static readonly DesyncIncidents Incidents = new DesyncIncidents(
+            () => UnityEngine.Time.realtimeSinceStartup, Compare);
+
         private static List<IDesyncHandler>? _potentialList;
         private static List<IDesyncHandler>? _seriousList;
         private static Handler? _potential;
         private static Handler? _serious;
-        private static int _lastReportedTick = int.MinValue;
-
-        /// <summary>One call of a desync handler on this machine.</summary>
-        private sealed class Incident
-        {
-            public Incident(LocalDigest digest, string? folder)
-            {
-                Digest = digest;
-                Folder = folder;
-            }
-
-            public LocalDigest Digest { get; }
-
-            /// <summary>The incident folder, or null when reports are switched off.</summary>
-            public string? Folder { get; }
-        }
 
         private sealed class Handler : IDesyncHandler
         {
@@ -111,55 +87,7 @@ namespace SyncGuard.Diagnostics
 
             ModChannel.Received -= OnMessage;
             ModChannel.Received += OnMessage;
-            Collector.FolderOfTick = FolderOfTick;
-        }
-
-        // Host side: files from a client belong in the folder of the incident with the same tick.
-        //
-        // The client's files arrive a few seconds after the incident. By then an automatic resync may have begun
-        // and reset the session; the incidents are gone, but their folders are not forgotten for another three
-        // minutes. (Seen live: in a run of resyncs every journal of the client landed in a folder of its own,
-        // away from the host's, and the cause was not worked out until the resyncs had stopped.)
-        private static string? FolderOfTick(int tick)
-        {
-            foreach (Incident incident in Incidents)
-            {
-                if (incident.Digest.Table.Tick == tick)
-                {
-                    return incident.Folder;
-                }
-            }
-
-            float now = UnityEngine.Time.realtimeSinceStartup;
-            for (int i = RecentFolders.Count - 1; i >= 0; i--)
-            {
-                if (RecentFolders[i].Tick == tick && now - RecentFolders[i].At <= RecentFolderSeconds)
-                {
-                    return RecentFolders[i].Folder;
-                }
-            }
-
-            return null;
-        }
-
-        private const float RecentFolderSeconds = 180f;
-
-        private static readonly List<RecentFolder> RecentFolders = new List<RecentFolder>();
-
-        private readonly struct RecentFolder
-        {
-            public RecentFolder(int tick, string folder, float at)
-            {
-                Tick = tick;
-                Folder = folder;
-                At = at;
-            }
-
-            public int Tick { get; }
-
-            public string Folder { get; }
-
-            public float At { get; }
+            Collector.FolderOfTick = Incidents.FolderOfTick;
         }
 
         public static void Uninstall()
@@ -196,9 +124,7 @@ namespace SyncGuard.Diagnostics
         {
             History.Clear();
             Assembler.Clear();
-            Incidents.Clear();
-            Unmatched.Clear();
-            _lastReportedTick = int.MinValue;
+            Incidents.ResetSession();
         }
 
         private static void InstallListeners()
@@ -264,18 +190,31 @@ namespace SyncGuard.Diagnostics
             }
 
             int tick = meta.Tick;
-            if (!serious && _lastReportedTick != int.MinValue && tick >= _lastReportedTick
-                && tick - _lastReportedTick < MinTicksBetweenReports)
+            if (!Incidents.TryBegin(tick, serious))
             {
                 Log.Warn("[Desync] potential desync again at tick " + tick + " (no new report: the previous one was at tick "
-                    + _lastReportedTick + ").");
+                    + Incidents.LastReportedTick + ").");
                 return;
             }
 
-            _lastReportedTick = tick;
             long started = Stopwatch.GetTimestamp();
+            DesyncIncident incident = CaptureIncident(serious, ref state, meta);
+            Incidents.Record(incident);
+            Share(incident.Digest);
+            Collector.ScheduleSendToHost(tick, incident.Folder);
+            if (serious)
+            {
+                Resync.OnSeriousDesync(tick);
+            }
 
-            // Before anything else here runs: the journal must end where the game noticed.
+            Incidents.ComparePending(incident);
+            RecordReportCost(started);
+        }
+
+        private static DesyncIncident CaptureIncident(bool serious, ref HashableState state, DesyncMeta meta)
+        {
+            // Snapshot first. The journal must end where the game noticed the divergence.
+            int tick = meta.Tick;
             TraceJournal? journal = Recorder.SnapshotForIncident(tick, LocalName(), force: serious);
             var lines = new List<string>
             {
@@ -294,9 +233,10 @@ namespace SyncGuard.Diagnostics
                 lines.Add("Report folder: " + folder);
                 if (journal != null)
                 {
-                    CauseFinder.SaveOwn(folder, journal, GameApi.IsHost, pack: !GameApi.IsHost);
+                    bool isHost = GameApi.IsHost;
+                    CauseFinder.SaveOwn(folder, journal, isHost, pack: !isHost);
                     lines.Add("Event journal: " + journal.Events.Count + " events, ticks " + journal.From + ".." + journal.Until
-                        + (GameApi.IsHost ? "; the cause is worked out when the client's journal arrives (cause.txt)."
+                        + (isHost ? "; the cause is worked out when the client's journal arrives (cause.txt)."
                             : "; it goes to the host, who works out the cause (cause.txt)."));
                 }
 
@@ -313,56 +253,23 @@ namespace SyncGuard.Diagnostics
             Log.Warn("[Desync] " + string.Join("\n  ", lines));
             LastSummary = string.Join("\n", lines);
 
-            var incident = new Incident(digest, folder);
-            Incidents.Add(incident);
-            if (Incidents.Count > 4)
-            {
-                Incidents.RemoveAt(0);
-            }
+            return new DesyncIncident(digest, folder);
+        }
 
-            if (!string.IsNullOrEmpty(folder))
-            {
-                RecentFolders.Add(new RecentFolder(digest.Table.Tick, folder!, UnityEngine.Time.realtimeSinceStartup));
-                if (RecentFolders.Count > 12)
-                {
-                    RecentFolders.RemoveAt(0);
-                }
-            }
-
-            Share(digest);
-            Collector.ScheduleSendToHost(tick, folder);
-            if (serious)
-            {
-                Resync.OnSeriousDesync(tick);
-            }
-
-            // A digest from another player for this tick may have arrived before our own handler ran.
-            for (int i = Unmatched.Count - 1; i >= 0; i--)
-            {
-                if (Unmatched[i].Value.Tick == tick)
-                {
-                    Compare(incident, Unmatched[i].Key, Unmatched[i].Value);
-                    Unmatched.RemoveAt(i);
-                }
-            }
-
-            // The game stood still for this long while the report was written: once per desync, and said out loud.
+        private static void RecordReportCost(long started)
+        {
             long spent = Stopwatch.GetTimestamp() - started;
             Perf.Desync(spent);
-            Log.Info("[Desync] writing this report held the game for " + (spent * 1000.0 / Stopwatch.Frequency).ToString("0", CultureInfo.InvariantCulture) + " ms.");
+            double milliseconds = spent * 1000.0 / Stopwatch.Frequency;
+            Log.Info("[Desync] writing this report held the game for "
+                + milliseconds.ToString("0", CultureInfo.InvariantCulture) + " ms.");
         }
 
         private static string LocalName()
         {
-            foreach (PlayerRef player in SessionWatcher.Snapshot)
-            {
-                if (player.IsLocal)
-                {
-                    return (GameApi.IsHost ? "host " : "client ") + player.Display;
-                }
-            }
-
-            return GameApi.IsHost ? "host" : "client";
+            string role = GameApi.IsHost ? "host" : "client";
+            string? name = SessionWatcher.LocalDisplayName();
+            return name == null ? role : role + " " + name;
         }
 
         // The area alone does not distinguish a ship's bridge from its cabin. Keep this in
@@ -491,85 +398,16 @@ namespace SyncGuard.Diagnostics
                 return;
             }
 
-            foreach (Incident incident in Incidents)
-            {
-                if (incident.Digest.Table.Tick == table.Tick)
-                {
-                    Compare(incident, actor, table);
-                    return;
-                }
-            }
-
-            Unmatched.Add(new KeyValuePair<int, DigestTable>(actor, table));
-            if (Unmatched.Count > 8)
-            {
-                Unmatched.RemoveAt(0);
-            }
+            Incidents.Receive(actor, table);
         }
 
-        private static void Compare(Incident incident, int actor, DigestTable theirs)
+        private static void Compare(DesyncIncident incident, int actor, DigestTable theirs)
         {
-            LocalDigest mine = incident.Digest;
-            DigestDiff diff = DigestTable.Compare(mine.Table, theirs);
-            string who = "actor " + actor;
-            foreach (PlayerRef player in SessionWatcher.Snapshot)
-            {
-                if (player.Actor == actor)
-                {
-                    who = player.Display;
-                    break;
-                }
-            }
-
-            var lines = new List<string>();
-            if (diff.IsEmpty)
-            {
-                lines.Add("Compared with " + who + " at tick " + theirs.Tick + ": all " + mine.Table.Count
-                    + " pieces match. The difference is in state this digest does not break down.");
-            }
-            else
-            {
-                lines.Add("Compared with " + who + " at tick " + theirs.Tick + ": " + diff.Different.Count
-                    + " pieces differ, " + diff.OnlyMine.Count + " exist only here, " + diff.OnlyTheirs.Count + " only there.");
-                var names = new List<string>();
-                foreach (ulong key in diff.Different)
-                {
-                    names.Add("differs: " + mine.Label(key));
-                }
-
-                foreach (ulong key in diff.OnlyMine)
-                {
-                    names.Add("only here: " + mine.Label(key));
-                }
-
-                names.Sort(StringComparer.Ordinal);
-                for (int i = 0; i < names.Count && i < MaxPrintedObjects; i++)
-                {
-                    lines.Add("  " + names[i]);
-                }
-
-                if (names.Count > MaxPrintedObjects)
-                {
-                    lines.Add("  ... and " + (names.Count - MaxPrintedObjects) + " more (see the report file)");
-                }
-            }
-
-            Log.Warn("[Desync] " + string.Join("\n  ", lines));
-            LastSummary += "\n" + string.Join("\n", lines);
-
-            // The report keeps the complete list.
-            var full = new List<string> { "== " + lines[0] + " ==" };
-            foreach (ulong key in diff.Different)
-            {
-                full.Add("  differs: " + mine.Label(key));
-            }
-
-            foreach (ulong key in diff.OnlyMine)
-            {
-                full.Add("  only here: " + mine.Label(key));
-            }
-
-            ReportWriter.Append(incident.Folder, full);
+            string peer = SessionWatcher.FindPlayer(actor)?.Display ?? "actor " + actor;
+            var report = DigestReport.Compare(incident.Digest, theirs, peer);
+            Log.Warn("[Desync] " + string.Join("\n  ", report.Summary));
+            LastSummary += "\n" + string.Join("\n", report.Summary);
+            ReportWriter.Append(incident.Folder, report.Full);
         }
     }
 }

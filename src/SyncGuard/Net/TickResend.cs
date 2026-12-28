@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
-using Kingmaker;
 using Kingmaker.GameCommands;
 using Kingmaker.Networking;
 using SyncGuard.Core;

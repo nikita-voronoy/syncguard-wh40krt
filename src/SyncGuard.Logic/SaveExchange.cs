@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -10,9 +9,13 @@ namespace SyncGuard.Logic
     /// <summary>Builds a package from a payload and takes a payload out of a package.</summary>
     public static class SaveExchange
     {
-        private const byte KindWhole = 0;
-        private const byte KindHave = 1;
-        private const byte KindPatch = 2;
+        // Wire values in version 2 of the save package.
+        private enum EntryKind : byte
+        {
+            Whole = 0,
+            Have = 1,
+            Patch = 2,
+        }
 
         // The fifth byte is the format's version. 1 was the format of 0.6.6, which named one base.
         private static readonly byte[] Magic = { (byte)'S', (byte)'G', (byte)'S', (byte)'P', 2 };
@@ -63,13 +66,13 @@ namespace SyncGuard.Logic
         /// goes whole.
         /// </summary>
         public static SavePackResult Pack(
-            IEnumerable<KeyValuePair<string, byte[]>> files, IList<SaveBase> here, ICollection<byte[]>? there, ISaveCodec codec, Func<byte, ISaveCodec> codecs)
+            IEnumerable<KeyValuePair<string, byte[]>> files, IList<SaveBase> here, ICollection<byte[]>? there,
+            ISaveCodec codec, Func<byte, ISaveCodec> codecs)
         {
             var stats = new SaveExchangeStats();
             Func<byte[], SaveLocation?> find = Finder(here);
-            var body = new MemoryStream();
-            var entries = new List<SaveEntryInfo>();
-            var packed = new List<ArraySegment<byte>>();
+            using var body = new MemoryStream();
+            var cache = new SaveBase.Builder();
             foreach (KeyValuePair<string, byte[]> file in files)
             {
                 string name = file.Key;
@@ -78,25 +81,22 @@ namespace SyncGuard.Logic
                 stats.Files++;
                 stats.RawBytes += raw.Length;
 
-                // What this machine keeps of the payload: the packed bytes it already has, or new ones.
+                // Store the whole file locally, even when the receiver needs only a reference.
                 SaveLocation? kept = find(hash);
+                bool cached = kept != null && kept.Entry.RawSize == raw.Length;
                 byte[]? whole = null;
-                if (kept != null && kept.Entry.RawSize == raw.Length)
+                if (cached)
                 {
-                    entries.Add(new SaveEntryInfo(name, raw.Length, hash, kept.Entry.Codec, 0, kept.Entry.PackedSize));
-                    packed.Add(kept.Base.Packed(kept.Entry));
+                    cache.Reuse(name, hash, kept!);
                 }
                 else
                 {
-                    kept = null;
-                    whole = codec.Pack(raw, 0, raw.Length);
-                    entries.Add(new SaveEntryInfo(name, raw.Length, hash, codec.Id, 0, whole.Length));
-                    packed.Add(new ArraySegment<byte>(whole));
+                    whole = cache.Compress(name, raw, hash, codec);
                 }
 
                 if (there != null && there.Contains(hash))
                 {
-                    if (kept != null)
+                    if (cached)
                     {
                         stats.Same++;
                     }
@@ -105,62 +105,31 @@ namespace SyncGuard.Logic
                         stats.SameElsewhere++;
                     }
 
-                    WriteEntryHead(body, KindHave, 0, name, raw.Length, hash);
+                    WriteEntryHead(body, EntryKind.Have, 0, name, raw.Length, hash);
                     continue;
                 }
 
+                // The local cache may use a codec that this receiver cannot read.
                 whole ??= codec.Pack(raw, 0, raw.Length);
-
-                // An earlier version of the file that both sides hold: the file of the same name, in the
-                // base most like this payload that has one the receiver holds too.
-                byte[]? patch = null;
-                int patchRawSize = 0;
-                byte[]? source = null;
-                if (there != null)
-                {
-                    foreach (SaveBase stored in here)
-                    {
-                        if (!stored.TryFind(name, out SaveEntryInfo? old) || !there.Contains(old!.Hash))
-                        {
-                            continue;
-                        }
-
-                        byte[] delta = BlockDelta.Make(stored.ReadRaw(old, codecs), raw);
-                        if (delta.Length < raw.Length)
-                        {
-                            byte[] candidate = codec.Pack(delta, 0, delta.Length);
-                            if (candidate.Length < whole.Length)
-                            {
-                                patch = candidate;
-                                patchRawSize = delta.Length;
-                                source = old.Hash;
-                            }
-                        }
-
-                        break;
-                    }
-                }
-
-                if (patch != null)
+                SaveLocation? previous = SharedVersion(name, here, there);
+                if (SmallerPatch(previous, raw, whole.Length, codec, codecs) is { } patch)
                 {
                     stats.Patched++;
-                    WriteEntryHead(body, KindPatch, codec.Id, name, raw.Length, hash);
-                    body.Write(source!, 0, 32);
-                    Varint.Write(body, patchRawSize);
-                    Varint.Write(body, patch.Length);
-                    body.Write(patch, 0, patch.Length);
+                    WriteEntryHead(body, EntryKind.Patch, codec.Id, name, raw.Length, hash);
+                    body.Write(patch.Source, 0, 32);
+                    Varint.Write(body, patch.RawSize);
+                    WritePacked(body, patch.Bytes);
                 }
                 else
                 {
                     stats.Whole++;
-                    WriteEntryHead(body, KindWhole, codec.Id, name, raw.Length, hash);
-                    Varint.Write(body, whole.Length);
-                    body.Write(whole, 0, whole.Length);
+                    WriteEntryHead(body, EntryKind.Whole, codec.Id, name, raw.Length, hash);
+                    WritePacked(body, whole);
                 }
             }
 
-            byte[] baseFile = SaveBase.Write(entries, packed, out byte[] payloadId);
-            var package = new MemoryStream();
+            byte[] baseFile = cache.Write(out byte[] payloadId);
+            using var package = new MemoryStream();
             package.Write(Magic, 0, Magic.Length);
             package.Write(payloadId, 0, 32);
             Varint.Write(package, stats.Files);
@@ -170,22 +139,63 @@ namespace SyncGuard.Logic
             return new SavePackResult(result, baseFile, payloadId, stats);
         }
 
+        // Bases are already ordered by likeness. Only the first shared version is tried.
+        private static SaveLocation? SharedVersion(string name, IList<SaveBase> here, ICollection<byte[]>? there)
+        {
+            if (there == null)
+            {
+                return null;
+            }
+
+            foreach (SaveBase stored in here)
+            {
+                if (stored.TryFind(name, out SaveEntryInfo? old) && old != null && there.Contains(old.Hash))
+                {
+                    return new SaveLocation(stored, old);
+                }
+            }
+
+            return null;
+        }
+
+        private static (byte[] Source, int RawSize, byte[] Bytes)? SmallerPatch(
+            SaveLocation? previous, byte[] raw, int wholeSize, ISaveCodec codec, Func<byte, ISaveCodec> codecs)
+        {
+            if (previous == null)
+            {
+                return null;
+            }
+
+            byte[] old = previous.Base.ReadRaw(previous.Entry, codecs);
+            byte[] delta = BlockDelta.Make(old, raw);
+            if (delta.Length >= raw.Length)
+            {
+                return null;
+            }
+
+            byte[] packed = codec.Pack(delta, 0, delta.Length);
+            return packed.Length < wholeSize ? (previous.Entry.Hash, delta.Length, packed) : null;
+        }
+
+        private static void WritePacked(Stream body, byte[] bytes)
+        {
+            Varint.Write(body, bytes.Length);
+            body.Write(bytes, 0, bytes.Length);
+        }
+
         /// <summary>
         /// A payload as a base file, without anything to send: how a machine takes in a save of its own.
         /// </summary>
         public static byte[] Describe(IEnumerable<KeyValuePair<string, byte[]>> files, ISaveCodec codec, out byte[] id, out int count)
         {
-            var entries = new List<SaveEntryInfo>();
-            var packed = new List<ArraySegment<byte>>();
+            var cache = new SaveBase.Builder();
             foreach (KeyValuePair<string, byte[]> file in files)
             {
-                byte[] whole = codec.Pack(file.Value, 0, file.Value.Length);
-                entries.Add(new SaveEntryInfo(file.Key, file.Value.Length, SaveFormat.Sha256(file.Value), codec.Id, 0, whole.Length));
-                packed.Add(new ArraySegment<byte>(whole));
+                cache.Compress(file.Key, file.Value, SaveFormat.Sha256(file.Value), codec);
             }
 
-            count = entries.Count;
-            return SaveBase.Write(entries, packed, out id);
+            count = cache.Count;
+            return cache.Write(out id);
         }
 
         /// <summary>
@@ -195,7 +205,9 @@ namespace SyncGuard.Logic
         /// not here, or yields a file whose hash is not the one it names. Files handed over before such
         /// an error must be thrown away by the caller.
         /// </summary>
-        public static SaveUnpackResult Unpack(byte[] package, Func<byte[], SaveLocation?> find, ISaveCodec codec, Func<byte, ISaveCodec> codecs, Action<string, byte[]> emit)
+        public static SaveUnpackResult Unpack(
+            byte[] package, Func<byte[], SaveLocation?> find, ISaveCodec codec,
+            Func<byte, ISaveCodec> codecs, Action<string, byte[]> emit)
         {
             if (!IsPackage(package, 0, package.Length))
             {
@@ -203,110 +215,50 @@ namespace SyncGuard.Logic
             }
 
             int position = Magic.Length;
-            var payloadId = new byte[32];
-            Buffer.BlockCopy(package, position, payloadId, 0, 32);
-            position += 32;
+            byte[] payloadId = ReadHash(package, ref position);
             int count = Varint.Read(package, ref position);
-            if (count < 0 || count > SaveFormat.MaxFiles)
+            if (count > SaveFormat.MaxFiles)
             {
                 throw new InvalidDataException("the package lists too many files");
             }
 
             var stats = new SaveExchangeStats { PackageBytes = package.Length };
-            var entries = new List<SaveEntryInfo>(Math.Min(count, 4096));
-            var packed = new List<ArraySegment<byte>>(Math.Min(count, 4096));
+            var cache = new SaveBase.Builder(Math.Min(count, 4096));
             for (int i = 0; i < count; i++)
             {
-                if (position > package.Length - 2)
-                {
-                    throw new InvalidDataException("the package is cut short");
-                }
-
-                byte kind = package[position++];
-                byte codecId = package[position++];
-                string name = SaveFormat.ReadName(package, ref position);
-                int rawSize = Varint.Read(package, ref position);
-                if (rawSize < 0 || rawSize > SaveFormat.MaxEntryBytes)
-                {
-                    throw new InvalidDataException("a file in the package names an excessive size");
-                }
-
-                byte[] hash = ReadHash(package, ref position);
-
+                var entry = new EntryHeader(package, ref position);
                 byte[] raw;
-                if (kind == KindHave)
+                switch (entry.Kind)
                 {
-                    // Nothing is packed in such a part, so nothing may be named as its packing: a package
-                    // has no byte that could change without being noticed.
-                    if (codecId != 0)
-                    {
-                        throw new InvalidDataException("the package is damaged");
-                    }
+                    case EntryKind.Have:
+                        SaveLocation held = FindHeld(entry, find);
+                        raw = held.Base.ReadRaw(held.Entry, codecs);
+                        cache.Reuse(entry.Name, entry.Hash, held);
+                        stats.Same++;
+                        break;
 
-                    SaveLocation? held = find(hash);
-                    if (held == null || held.Entry.RawSize != rawSize)
-                    {
-                        throw new InvalidDataException("'" + name + "' is not on this machine as the sender was told it is");
-                    }
+                    case EntryKind.Whole:
+                        ArraySegment<byte> packed = ReadPacked(package, ref position);
+                        raw = codecs(entry.Codec).Unpack(package, packed.Offset, packed.Count, entry.RawSize);
+                        Check(entry.Name, raw, entry.Hash);
+                        cache.Add(entry.Name, entry.RawSize, entry.Hash, entry.Codec, packed);
+                        stats.Whole++;
+                        break;
 
-                    raw = held.Base.ReadRaw(held.Entry, codecs);
-                    entries.Add(new SaveEntryInfo(name, rawSize, hash, held.Entry.Codec, 0, held.Entry.PackedSize));
-                    packed.Add(held.Base.Packed(held.Entry));
-                    stats.Same++;
-                }
-                else if (kind == KindWhole)
-                {
-                    int size = Varint.Read(package, ref position);
-                    if (size > package.Length - position)
-                    {
-                        throw new InvalidDataException("the package is cut short");
-                    }
+                    case EntryKind.Patch:
+                        raw = ApplyPatch(entry, package, ref position, find, codecs);
+                        Check(entry.Name, raw, entry.Hash);
+                        cache.Compress(entry.Name, raw, entry.Hash, codec);
+                        stats.Patched++;
+                        break;
 
-                    raw = codecs(codecId).Unpack(package, position, size, rawSize);
-                    Check(name, raw, hash);
-                    entries.Add(new SaveEntryInfo(name, rawSize, hash, codecId, 0, size));
-                    packed.Add(new ArraySegment<byte>(package, position, size));
-                    position += size;
-                    stats.Whole++;
-                }
-                else if (kind == KindPatch)
-                {
-                    byte[] source = ReadHash(package, ref position);
-                    int deltaSize = Varint.Read(package, ref position);
-                    if (deltaSize < 0 || deltaSize > SaveFormat.MaxEntryBytes)
-                    {
-                        throw new InvalidDataException("a patch in the package names an excessive size");
-                    }
-
-                    int size = Varint.Read(package, ref position);
-                    if (size > package.Length - position)
-                    {
-                        throw new InvalidDataException("the package is cut short");
-                    }
-
-                    SaveLocation? old = find(source);
-                    if (old == null)
-                    {
-                        throw new InvalidDataException("the earlier version of '" + name + "' that the package carries changes to is not on this machine");
-                    }
-
-                    byte[] delta = codecs(codecId).Unpack(package, position, size, deltaSize);
-                    position += size;
-                    raw = BlockDelta.Apply(old.Base.ReadRaw(old.Entry, codecs), delta, rawSize);
-                    Check(name, raw, hash);
-                    byte[] again = codec.Pack(raw, 0, raw.Length);
-                    entries.Add(new SaveEntryInfo(name, rawSize, hash, codec.Id, 0, again.Length));
-                    packed.Add(new ArraySegment<byte>(again));
-                    stats.Patched++;
-                }
-                else
-                {
-                    throw new InvalidDataException("the package has a part of an unknown kind");
+                    default:
+                        throw new InvalidDataException("the package has a part of an unknown kind");
                 }
 
                 stats.Files++;
                 stats.RawBytes += raw.Length;
-                emit(name, raw);
+                emit(entry.Name, raw);
             }
 
             if (position != package.Length)
@@ -314,13 +266,93 @@ namespace SyncGuard.Logic
                 throw new InvalidDataException("the package is longer than its list of files");
             }
 
-            byte[] baseFile = SaveBase.Write(entries, packed, out byte[] id);
+            byte[] baseFile = cache.Write(out byte[] id);
             if (!SaveFormat.Same(id, payloadId))
             {
                 throw new InvalidDataException("the rebuilt save is not the one the package names");
             }
 
             return new SaveUnpackResult(baseFile, payloadId, stats);
+        }
+
+        private readonly struct EntryHeader
+        {
+            public EntryHeader(byte[] package, ref int position)
+            {
+                if (position > package.Length - 2)
+                {
+                    throw new InvalidDataException("the package is cut short");
+                }
+
+                Kind = (EntryKind)package[position++];
+                Codec = package[position++];
+                Name = SaveFormat.ReadName(package, ref position);
+                RawSize = Varint.Read(package, ref position);
+                if (RawSize > SaveFormat.MaxEntryBytes)
+                {
+                    throw new InvalidDataException("a file in the package names an excessive size");
+                }
+
+                Hash = ReadHash(package, ref position);
+            }
+
+            public EntryKind Kind { get; }
+            public byte Codec { get; }
+            public string Name { get; }
+            public int RawSize { get; }
+            public byte[] Hash { get; }
+        }
+
+        private static SaveLocation FindHeld(EntryHeader entry, Func<byte[], SaveLocation?> find)
+        {
+            // References carry no compressed data. Their reserved codec byte must be zero.
+            if (entry.Codec != 0)
+            {
+                throw new InvalidDataException("the package is damaged");
+            }
+
+            SaveLocation? held = find(entry.Hash);
+            if (held == null || held.Entry.RawSize != entry.RawSize)
+            {
+                throw new InvalidDataException("'" + entry.Name + "' is not on this machine as the sender was told it is");
+            }
+
+            return held;
+        }
+
+        private static byte[] ApplyPatch(
+            EntryHeader entry, byte[] package, ref int position, Func<byte[], SaveLocation?> find, Func<byte, ISaveCodec> codecs)
+        {
+            byte[] source = ReadHash(package, ref position);
+            int deltaSize = Varint.Read(package, ref position);
+            if (deltaSize > SaveFormat.MaxEntryBytes)
+            {
+                throw new InvalidDataException("a patch in the package names an excessive size");
+            }
+
+            ArraySegment<byte> packed = ReadPacked(package, ref position);
+            SaveLocation? old = find(source);
+            if (old == null)
+            {
+                throw new InvalidDataException(
+                    "the earlier version of '" + entry.Name + "' that the package carries changes to is not on this machine");
+            }
+
+            byte[] delta = codecs(entry.Codec).Unpack(package, packed.Offset, packed.Count, deltaSize);
+            return BlockDelta.Apply(old.Base.ReadRaw(old.Entry, codecs), delta, entry.RawSize);
+        }
+
+        private static ArraySegment<byte> ReadPacked(byte[] package, ref int position)
+        {
+            int size = Varint.Read(package, ref position);
+            if (size > package.Length - position)
+            {
+                throw new InvalidDataException("the package is cut short");
+            }
+
+            var bytes = new ArraySegment<byte>(package, position, size);
+            position += size;
+            return bytes;
         }
 
         /// <summary>
@@ -355,9 +387,9 @@ namespace SyncGuard.Logic
             return ordered;
         }
 
-        private static void WriteEntryHead(Stream body, byte kind, byte codec, string name, int rawSize, byte[] hash)
+        private static void WriteEntryHead(Stream body, EntryKind kind, byte codec, string name, int rawSize, byte[] hash)
         {
-            body.WriteByte(kind);
+            body.WriteByte((byte)kind);
             body.WriteByte(codec);
             SaveFormat.WriteName(body, name);
             Varint.Write(body, rawSize);

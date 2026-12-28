@@ -3,6 +3,31 @@ using System.Collections.Generic;
 
 namespace SyncGuard.Logic
 {
+    /// <summary>A digest table plus, for every key, a human-readable name of the thing it stands for.</summary>
+    internal sealed class LocalDigest
+    {
+        private readonly Dictionary<ulong, string> _labels = new Dictionary<ulong, string>();
+
+        public LocalDigest(int tick)
+        {
+            Table = new DigestTable(tick);
+        }
+
+        public DigestTable Table { get; }
+
+        public void Add(string key, string label, ulong value)
+        {
+            ulong hashedKey = Fnv.Hash64(key);
+            Table.Set(hashedKey, value);
+            _labels[hashedKey] = label;
+        }
+
+        public string Label(ulong key)
+        {
+            return _labels.TryGetValue(key, out string? label) ? label : "?";
+        }
+    }
+
     /// <summary>
     /// A table of (thing, hash of its state) pairs taken on one tick.
     /// Two players build it the same way on the same tick; the keys whose values differ
