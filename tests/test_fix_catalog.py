@@ -30,7 +30,7 @@ class FixCatalogTests(unittest.TestCase):
         self.assertCountEqual(switches, [e.attrib["setting"] for e in self.fixes])
 
         menu = (MOD / "Core/SettingsMenu.cs").read_text(encoding="utf-8")
-        shared, local = menu.split("Menu.LocalFixes")
+        shared, local = menu.split("MenuText.LocalFixes")
         for scope, section in (("shared", shared), ("local", local)):
             # The Play tab contains the space battle switch, also negotiated by all peers.
             visible = re.findall(r"Toggle\(ref settings\.(Fix[A-Z]\w*|AskSkipSpaceCombat),", section)

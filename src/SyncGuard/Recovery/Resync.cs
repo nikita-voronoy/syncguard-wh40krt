@@ -37,38 +37,38 @@ namespace SyncGuard.Recovery
             {
                 if (!GameApi.InRoom || GameApi.NetState != NetGame.State.Playing)
                 {
-                    reason = L10n.Current.Get("Resync.NoSession");
+                    reason = L10n.Current.Get(ResyncText.NoSession);
                     return false;
                 }
 
                 if (!GameApi.IsHost)
                 {
-                    reason = L10n.Current.Get("Resync.HostOnly");
+                    reason = L10n.Current.Get(ResyncText.HostOnly);
                     return false;
                 }
 
                 if (LoadingProcess.Instance.IsLoadingInProcess)
                 {
-                    reason = L10n.Current.Get("Resync.Loading");
+                    reason = L10n.Current.Get(ResyncText.Loading);
                     return false;
                 }
 
                 if (!PhotonManager.Instance.IsEnoughPlayersForGame)
                 {
-                    reason = L10n.Current.Get("Resync.TooFewPlayers");
+                    reason = L10n.Current.Get(ResyncText.TooFewPlayers);
                     return false;
                 }
 
                 // A player whose place the relay only keeps cannot answer: the load would end the session.
                 if (!GameApi.OthersConnected)
                 {
-                    reason = L10n.Current.Get("Resync.NoPeers");
+                    reason = L10n.Current.Get(ResyncText.NoPeers);
                     return false;
                 }
 
                 if (SettingsRoot.Difficulty.OnlyOneSave.GetValue())
                 {
-                    reason = L10n.Current.Get("Resync.SingleSave");
+                    reason = L10n.Current.Get(ResyncText.SingleSave);
                     return false;
                 }
 
@@ -76,7 +76,7 @@ namespace SyncGuard.Recovery
                 // Starting the resync then would leave the session waiting for a save that never comes.
                 if (!Game.Instance.SaveManager.IsSaveAllowed(SaveInfo.SaveType.Coop))
                 {
-                    reason = L10n.Current.Get("Resync.CannotSave");
+                    reason = L10n.Current.Get(ResyncText.CannotSave);
                     return false;
                 }
 
@@ -138,13 +138,13 @@ namespace SyncGuard.Recovery
 
         private static void ReportPause(ResyncDecision decision, int tick)
         {
-            Status = L10n.Current.Get("Resync.Paused");
+            Status = L10n.Current.Get(ResyncText.Paused);
             switch (decision)
             {
                 case ResyncDecision.StopDidNotHold:
                     Log.Warn($"[Resync] Desync returned within {ResyncGovernor.HoldSeconds} s of play at tick {tick}. "
                         + "Automatic resync is paused until you leave the session. See cause.txt in the desync report.");
-                    HotReload.Notice(L10n.Current.Get("Resync.DesyncReturned"));
+                    HotReload.Notice(L10n.Current.Get(ResyncText.DesyncReturned));
                     break;
                 case ResyncDecision.StopTooMany:
                     Log.Warn($"[Resync] {ResyncGovernor.MaxPerWindow} automatic resyncs in "
@@ -176,7 +176,7 @@ namespace SyncGuard.Recovery
             if (request.TimedOut(now))
             {
                 CancelPending();
-                Status = L10n.Current.Get("Resync.TimedOut");
+                Status = L10n.Current.Get(ResyncText.TimedOut);
                 Log.Warn($"[Resync] abandoned: the game could not save for {ResyncRequest.TimeoutSeconds} seconds.");
                 // The game suppressed its dialog while we were expecting a resync.
                 ResyncDialog.ShowAfterAll();
@@ -276,7 +276,7 @@ namespace SyncGuard.Recovery
 
                 if (!saves.AreSavesUpToDate)
                 {
-                    Status = L10n.Current.Get("Resync.RefreshingSaves");
+                    Status = L10n.Current.Get(ResyncText.RefreshingSaves);
                     return false;
                 }
 
@@ -292,7 +292,7 @@ namespace SyncGuard.Recovery
 
         private static void WaitForSave(ResyncRequest request, string reason)
         {
-            Status = L10n.Current.Format("Resync.Waiting", reason);
+            Status = L10n.Current.Format(ResyncText.Waiting, reason);
             if (!GameApi.InRoom || !GameApi.IsHost || GameApi.OnlyOneSave)
             {
                 CancelPending();
@@ -338,7 +338,7 @@ namespace SyncGuard.Recovery
                 {
                     // SaveGame rejected the save synchronously without starting SaveRoutine.
                     _saving = null;
-                    Status = L10n.Current.Get("Resync.SaveDeclined");
+                    Status = L10n.Current.Get(ResyncText.SaveDeclined);
                     Log.Warn("[Resync] SaveGame declined synchronously at tick " + GameApi.CurrentTick + ".");
                     if (automatic)
                     {
@@ -348,13 +348,13 @@ namespace SyncGuard.Recovery
                     return;
                 }
 
-                Status = L10n.Current.Get("Resync.Saving");
+                Status = L10n.Current.Get(ResyncText.Saving);
                 Log.Info("[Resync] " + (automatic ? "automatic" : "rejoin") + " resync saving host state at tick " + GameApi.CurrentTick + ".");
             }
             catch (Exception e)
             {
                 _saving = null;
-                Status = L10n.Current.Format("Resync.Failed", e.Message);
+                Status = L10n.Current.Format(ResyncText.Failed, e.Message);
                 Log.Error("[Resync] failed to start", e);
                 if (automatic)
                 {
@@ -388,8 +388,8 @@ namespace SyncGuard.Recovery
                 }
 
                 Status = started
-                    ? L10n.Current.Get("Resync.Sending")
-                    : L10n.Current.Get("Resync.Declined");
+                    ? L10n.Current.Get(ResyncText.Sending)
+                    : L10n.Current.Get(ResyncText.Declined);
                 Log.Info("[Resync] " + (automatic ? "automatic" : "rejoin") + " resync upload "
                     + (started ? "started at tick " + GameApi.CurrentTick : "was declined by the game") + ".");
                 if (!started && automatic)
@@ -399,7 +399,7 @@ namespace SyncGuard.Recovery
             }
             catch (Exception e)
             {
-                Status = L10n.Current.Format("Resync.Failed", e.Message);
+                Status = L10n.Current.Format(ResyncText.Failed, e.Message);
                 Log.Error("[Resync] failed to upload saved state", e);
                 if (automatic)
                 {

@@ -50,9 +50,10 @@ class LocalizationTests(unittest.TestCase):
                 self.assertNotIn(name, members)
                 members[name] = key
             references = set(re.findall(r'\b((?:' + prefixes + r')Text\.\w+)', code))
-            self.assertFalse(references - members.keys(), references - members.keys())
-            literals.update(members[name] for name in references)
-        self.assertSetEqual(literals, set(english))
+            self.assertFalse(literals, f"Use generated localization constants for {literals}")
+            self.assertSetEqual(references, set(members))
+        else:
+            self.assertSetEqual(literals, set(english))
 
     def test_mod_catalogs(self):
         self.check_catalogs(MOD, MOD, ROOT / "src" / "SyncGuard.Logic")

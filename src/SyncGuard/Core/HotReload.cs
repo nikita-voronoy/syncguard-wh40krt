@@ -5,6 +5,7 @@ using HarmonyLib;
 using Kingmaker.Networking.NetGameFsm;
 using Kingmaker.UI.Common;
 using SyncGuard.Diagnostics;
+using SyncGuard.Logic;
 using SyncGuard.Net;
 using UnityEngine;
 using UnityModManagerNet;
@@ -132,7 +133,7 @@ namespace SyncGuard.Core
                         _waitingNoted = true;
                         Log.Info("A new version of the mod is on disk (" + Main.Version + " -> " + to
                             + "). It will be loaded, without restarting the game, as soon as the co-op session is over.");
-                        Notice(L10n.Current.Format("HotReload.Pending", to));
+                        Notice(L10n.Current.Format(HotReloadText.Pending, to));
                     }
 
                     return false;
@@ -173,7 +174,7 @@ namespace SyncGuard.Core
 
             _failed = true;
             Main.ReloadedFrom = null;
-            Notice(L10n.Current.Format("Updates.Restart", version));
+            Notice(L10n.Current.Format(UpdatesText.Restart, version));
             return true; // The old instance may already be unloaded. End this frame here.
         }
 

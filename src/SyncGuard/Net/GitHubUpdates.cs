@@ -34,7 +34,7 @@ namespace SyncGuard.Net
         public static string? Status { get; private set; }
         public static UpdatePlan? Pending { get; private set; }
         public static string PendingMessage => Pending != null && !Pending.Pin && HotReload.Enabled
-            ? "Updates.PendingReload" : "Updates.Pending";
+            ? UpdatesText.PendingReload : UpdatesText.Pending;
         public static bool Busy => _request != null || _work != null;
         public static bool CanRestore => _started && !Busy && Pending == null;
         public static bool CanRequest => CanRestore && Time.realtimeSinceStartup >= _earliestCheck;
@@ -117,14 +117,14 @@ namespace SyncGuard.Net
                 if (!plan.Apply(Main.ModPath, AutomaticEnabled, Main.Settings.LockVersion))
                 {
                     Log.Info("[Update] Skipped GitHub update because the installed version or update preferences changed.");
-                    Status = "Updates.Skipped";
+                    Status = UpdatesText.Skipped;
                     return false;
                 }
             }
             catch (Exception e)
             {
                 Log.Error("[Update] Could not install the downloaded update", e);
-                Status = "Updates.InstallFailed";
+                Status = UpdatesText.InstallFailed;
                 HotReload.Notice(L10n.Current.Get(Status));
                 return false;
             }
@@ -177,7 +177,7 @@ namespace SyncGuard.Net
                         wait = Math.Max(wait, seconds);
                     }
                     _earliestCheck = Time.realtimeSinceStartup + wait;
-                    Status = limited ? "Updates.Limited" : "Updates.Failed";
+                    Status = limited ? UpdatesText.Limited : UpdatesText.Failed;
                     Log.Warn("[Update] GitHub request failed (HTTP " + request.responseCode + ").");
                     return;
                 }
@@ -186,7 +186,7 @@ namespace SyncGuard.Net
             }
             catch (Exception e)
             {
-                Status = _downloading ? "Updates.Invalid" : "Updates.Failed";
+                Status = _downloading ? UpdatesText.Invalid : UpdatesText.Failed;
                 Log.Warn("[Update] Refused GitHub response: " + e.Message);
             }
             finally
@@ -211,7 +211,7 @@ namespace SyncGuard.Net
                 }
                 else if (UpdatePackage.IsNewer(Latest.Version, Main.Version) && !Main.Settings.LockVersion)
                 {
-                    HotReload.Notice(L10n.Current.Format("Updates.Available", Latest.Version));
+                    HotReload.Notice(L10n.Current.Format(UpdatesText.Available, Latest.Version));
                 }
             });
         }
@@ -251,7 +251,7 @@ namespace SyncGuard.Net
             }
             catch (Exception e)
             {
-                Status = "Updates.BadBackup";
+                Status = UpdatesText.BadBackup;
                 Log.Warn("[Update] Backup unavailable: " + e.Message);
             }
         }
@@ -283,14 +283,14 @@ namespace SyncGuard.Net
                         {
                             work.Finish = () =>
                             {
-                                Status = package ? "Updates.Invalid" : "Updates.Failed";
+                                Status = package ? UpdatesText.Invalid : UpdatesText.Failed;
                                 Log.Warn("[Update] Refused GitHub response: " + e.Message);
                             };
                         }
                     });
                     _work = work;
                 };
-                Status = package ? "Updates.Downloading" : "Updates.Checking";
+                Status = package ? UpdatesText.Downloading : UpdatesText.Checking;
                 _request = new UnityWebRequest(url, "GET", new BoundedDownload(limit), null)
                 {
                     timeout = 30,
@@ -302,7 +302,7 @@ namespace SyncGuard.Net
             catch (Exception e)
             {
                 Cancel();
-                Status = "Updates.Failed";
+                Status = UpdatesText.Failed;
                 Log.Warn("[Update] Could not start a GitHub request: " + e.Message);
             }
         }

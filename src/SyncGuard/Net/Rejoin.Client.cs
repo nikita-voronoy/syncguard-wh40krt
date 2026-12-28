@@ -59,7 +59,7 @@ namespace SyncGuard.Net
                 // The host's copies may arrive before this machine has noticed that it is back.
                 AcceptFromActivePeers(KeepPlaceMilliseconds / 1000f);
                 Log.Warn("[" + Feature + "] the connection broke (" + cause + ") at tick " + GameApi.CurrentTick + ". The session is kept; getting back into the room.");
-                Tell(L10n.Current.Get("Rejoin.Reconnecting"));
+                Tell(L10n.Current.Get(RejoinText.Reconnecting));
                 return false;
             }
             catch (Exception)
@@ -151,7 +151,7 @@ namespace SyncGuard.Net
             {
                 _nextNotice = now + 10f;
                 int left = (int)Planner.SecondsLeft(now);
-                Tell(L10n.Current.Format("Rejoin.TimeRemaining", left));
+                Tell(L10n.Current.Format(RejoinText.TimeRemaining, left));
             }
         }
 
@@ -188,7 +188,7 @@ namespace SyncGuard.Net
             {
                 // The host went while this machine was away; there is no session to come back to.
                 Log.Warn("[" + Feature + "] back in the room after " + Planner.Tries + " attempt(s), but the host is no longer there; the session ends.");
-                Tell(L10n.Current.Get("Rejoin.HostLeft"));
+                Tell(L10n.Current.Get(RejoinText.HostLeft));
                 PhotonManager.Instance.StopPlaying("StopPlayingIfLastPlayer");
                 return;
             }
@@ -200,7 +200,7 @@ namespace SyncGuard.Net
             AcceptFromActivePeers(ReturnCheckSeconds + 2f);
             int sent = SendCopiesToActivePeers();
             Log.Info("[" + Feature + "] back in the room after " + Planner.Tries + " attempt(s), tick " + _tickAtBack + "; sent the last " + sent + " tick message(s) again.");
-            Tell(L10n.Current.Get("Rejoin.Restored"));
+            Tell(L10n.Current.Get(RejoinText.Restored));
         }
 
         // After the return: the game either moves on, or the host loads its state for everyone.
@@ -236,7 +236,7 @@ namespace SyncGuard.Net
             {
                 _backAt = -1f;
                 Log.Warn("[" + Feature + "] the host did not take this machine back within " + (int)HostAnswerSeconds + " s; the session ends.");
-                Tell(L10n.Current.Get("Rejoin.HostTimeout"));
+                Tell(L10n.Current.Get(RejoinText.HostTimeout));
                 PhotonManager.Instance.StopPlaying("OnDisconnected");
                 return;
             }
@@ -244,7 +244,7 @@ namespace SyncGuard.Net
             if (now >= _nextNotice)
             {
                 _nextNotice = now + 15f;
-                Tell(L10n.Current.Get("Rejoin.WaitingForHost"));
+                Tell(L10n.Current.Get(RejoinText.WaitingForHost));
             }
         }
 

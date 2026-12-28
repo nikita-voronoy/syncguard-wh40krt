@@ -161,7 +161,7 @@ namespace SyncGuard.Fixes
             _prompt = prompt;
             Translations strings = L10n.Current;
             UIUtility.ShowMessageBox(
-                strings.Get("SpaceBattle.Prompt"),
+                strings.Get(SpaceBattleText.Prompt),
                 DialogMessageBoxBase.BoxType.Dialog,
                 button =>
                 {
@@ -172,8 +172,8 @@ namespace SyncGuard.Fixes
                     prompt.Close(game == null ? null : game.LoadedAreaState, choice);
                 },
                 null,
-                strings.Get("SpaceBattle.AutoVictory"),
-                strings.Get("SpaceBattle.Fight"));
+                strings.Get(SpaceBattleText.AutoVictory),
+                strings.Get(SpaceBattleText.Fight));
 
             if (prompt.IsOpen && !ui.IsMessageWindowShow)
             {

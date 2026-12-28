@@ -248,8 +248,8 @@ namespace SyncGuard.Diagnostics
                     // The host says at once what its own side shows; the client's side replaces this when it arrives.
                     string folder = ended.Folder;
                     var strings = L10n.Current;
-                    string hostName = ended.LocalName.Length > 0 ? ended.LocalName : strings.Get("Report.Host");
-                    string clientName = ended.OtherNames.Length > 0 ? ended.OtherNames : strings.Get("Report.Client");
+                    string hostName = ended.LocalName.Length > 0 ? ended.LocalName : strings.Get(ReportText.Host);
+                    string clientName = ended.OtherNames.Length > 0 ? ended.OtherNames : strings.Get(ReportText.Client);
                     int sessionTick = ended.SessionTick;
                     CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, null, hostName, clientName, sessionTick, strings)));
                 }
@@ -384,8 +384,8 @@ namespace SyncGuard.Diagnostics
                 else if (asHost)
                 {
                     var strings = L10n.Current;
-                    string hostName = !string.IsNullOrEmpty(localSaved) ? localSaved! : strings.Get("Report.Host");
-                    string clientName = !string.IsNullOrEmpty(othersSaved) ? othersSaved! : strings.Get("Report.Client");
+                    string hostName = !string.IsNullOrEmpty(localSaved) ? localSaved! : strings.Get(ReportText.Host);
+                    string clientName = !string.IsNullOrEmpty(othersSaved) ? othersSaved! : strings.Get(ReportText.Client);
                     CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, null, hostName, clientName, sessionTick, strings)));
                 }
 
@@ -433,7 +433,7 @@ namespace SyncGuard.Diagnostics
                 Log.Info("[Session] received the game log of " + senderName + " about the session that broke off: " + logPath);
 
                 var strings = L10n.Current;
-                string hostName = strings.Get("Report.Host");
+                string hostName = strings.Get(ReportText.Host);
                 foreach (PlayerRef player in SessionWatcher.Snapshot)
                 {
                     if (player.IsLocal)
@@ -524,7 +524,7 @@ namespace SyncGuard.Diagnostics
                 }
             }
 
-            return "[Cause] " + strings.Get("Report.EndPrefix")
+            return "[Cause] " + strings.Get(ReportText.EndPrefix)
                 + SessionEndReport.Headline(host, client, hostName, clientName, strings) + "\n  " + path;
         }
 

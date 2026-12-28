@@ -152,7 +152,7 @@ namespace SyncGuard.Compat
         private static string BuildText(IReadOnlyList<PlayerRef> players, Translations strings)
         {
             var text = new StringBuilder();
-            text.Append(strings.Format("Preflight.Room", GameApi.RoomText, players.Count, GameApi.GameVersionText)).Append('\n');
+            text.Append(strings.Format(PreflightText.Room, GameApi.RoomText, players.Count, GameApi.GameVersionText)).Append('\n');
 
             for (int i = 0; i < players.Count; i++)
             {
@@ -160,8 +160,8 @@ namespace SyncGuard.Compat
                 string? version = player.IsLocal ? Main.Version
                     : PeerRegistry.TryGet(player.Actor, out PeerCaps? caps) ? caps!.ModVersion : null;
                 text.Append("  ").Append(version == null
-                    ? strings.Format("Preflight.NoMod", Name(player, strings))
-                    : strings.Format("Preflight.Version", Name(player, strings), version)).Append('\n');
+                    ? strings.Format(PreflightText.NoMod, Name(player, strings))
+                    : strings.Format(PreflightText.Version, Name(player, strings), version)).Append('\n');
             }
 
             if (players.Count < 2)
@@ -169,8 +169,8 @@ namespace SyncGuard.Compat
                 return text.ToString();
             }
 
-            AppendDifferences(text, players, strings, strings.Get("Preflight.Mods"), ModsOf);
-            AppendDifferences(text, players, strings, strings.Get("Preflight.Dlc"), DlcsOf);
+            AppendDifferences(text, players, strings, strings.Get(PreflightText.Mods), ModsOf);
+            AppendDifferences(text, players, strings, strings.Get(PreflightText.Dlc), DlcsOf);
             AppendCodeMods(text, players, strings);
             return text.ToString();
         }
@@ -188,7 +188,7 @@ namespace SyncGuard.Compat
                 List<KeyValuePair<string, string>>? items = itemsOf(players[i]);
                 if (items == null)
                 {
-                    text.Append(strings.Format("Preflight.ListPending", title, Name(players[i], strings))).Append('\n');
+                    text.Append(strings.Format(PreflightText.ListPending, title, Name(players[i], strings))).Append('\n');
                     return;
                 }
 
@@ -198,11 +198,11 @@ namespace SyncGuard.Compat
             List<ItemDifference> differences = ItemListDiff.Compare(lists);
             if (differences.Count == 0)
             {
-                text.Append(strings.Format("Preflight.Identical", title)).Append('\n');
+                text.Append(strings.Format(PreflightText.Identical, title)).Append('\n');
                 return;
             }
 
-            text.Append(strings.Format("Preflight.Differences", title, differences.Count)).Append('\n');
+            text.Append(strings.Format(PreflightText.Differences, title, differences.Count)).Append('\n');
             foreach (ItemDifference difference in differences)
             {
                 text.Append("  ").Append(difference.Id).Append(": ");
@@ -215,10 +215,10 @@ namespace SyncGuard.Compat
 
                     string? version = difference.VersionPerPlayer[p];
                     text.Append(version == null
-                        ? strings.Format("Preflight.Missing", Name(players[p], strings))
+                        ? strings.Format(PreflightText.Missing, Name(players[p], strings))
                         : version.Length == 0
-                            ? strings.Format("Preflight.Installed", Name(players[p], strings))
-                            : strings.Format("Preflight.ItemVersion", Name(players[p], strings), version));
+                            ? strings.Format(PreflightText.Installed, Name(players[p], strings))
+                            : strings.Format(PreflightText.ItemVersion, Name(players[p], strings), version));
                 }
 
                 text.Append('\n');
@@ -277,7 +277,7 @@ namespace SyncGuard.Compat
                 return;
             }
 
-            text.Append(strings.Get("Preflight.PartialPatches")).Append('\n');
+            text.Append(strings.Get(PreflightText.PartialPatches)).Append('\n');
             foreach (ItemDifference difference in onlySome)
             {
                 text.Append("  ").Append(difference.Id).Append(": ");
@@ -291,7 +291,7 @@ namespace SyncGuard.Compat
                     }
 
                     text.Append(first ? string.Empty : "; ").Append(
-                        strings.Format("Preflight.GameplayMethods", Name(known[p], strings), value));
+                        strings.Format(PreflightText.GameplayMethods, Name(known[p], strings), value));
                     first = false;
                 }
 
@@ -348,7 +348,7 @@ namespace SyncGuard.Compat
 
         private static string Name(PlayerRef player, Translations strings)
         {
-            return player.IsLocal ? strings.Format("Preflight.LocalPlayer", player.Display) : player.Display;
+            return player.IsLocal ? strings.Format(PreflightText.LocalPlayer, player.Display) : player.Display;
         }
     }
 }

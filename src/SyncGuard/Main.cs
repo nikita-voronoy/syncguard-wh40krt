@@ -6,6 +6,7 @@ using SyncGuard.Compat;
 using SyncGuard.Core;
 using SyncGuard.Diagnostics;
 using SyncGuard.Fixes;
+using SyncGuard.Logic;
 using SyncGuard.Net;
 using SyncGuard.Recovery;
 using UnityEngine;
@@ -186,7 +187,7 @@ namespace SyncGuard
                     string from = ReloadedFrom;
                     ReloadedFrom = null;
                     Log.Info("SyncGuard " + Version + " was loaded without restarting the game (it replaced " + from + ").");
-                    HotReload.Notice(L10n.Current.Format("HotReload.Updated", from, Version));
+                    HotReload.Notice(L10n.Current.Format(HotReloadText.Updated, from, Version));
                     RefreshLobbyModList();
                 }
 
