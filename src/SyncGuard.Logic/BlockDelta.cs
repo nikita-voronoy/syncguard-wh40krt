@@ -1,9 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace SyncGuard.Logic
 {
@@ -21,14 +17,120 @@ namespace SyncGuard.Logic
         private const int Block = 32;
         private const uint Prime = 16777619;
 
+        private const byte Insert = 0;
+        private const byte Copy = 1;
+
+        // Weight of the byte leaving the rolling window.
+        private static readonly uint LeadingWeight = ComputeLeadingWeight();
+
         public static byte[] Make(byte[] old, byte[] fresh)
         {
-            var ops = new MemoryStream();
-            var literals = new MemoryStream();
-            int length = fresh.Length;
+            using var operations = new MemoryStream();
+            using var literals = new MemoryStream();
             int literalStart = 0;
+            if (old.Length >= Block && fresh.Length >= Block)
+            {
+                literalStart = WriteMatches(old, fresh, operations, literals);
+            }
 
-            if (old.Length >= Block && length >= Block)
+            WriteInsert(operations, literals, fresh, literalStart, fresh.Length);
+            using var result = new MemoryStream();
+            Varint.Write(result, (int)operations.Length);
+            operations.WriteTo(result);
+            literals.WriteTo(result);
+            return result.ToArray();
+        }
+
+        // Each match consumes the preceding literal run and one copy. Return the
+        // beginning of the final run, including any tail shorter than a block.
+        private static int WriteMatches(byte[] old, byte[] fresh, Stream operations, Stream literals)
+        {
+            var index = new BlockIndex(old);
+            int literalStart = 0;
+            int at = 0;
+            uint rolling = Hash(fresh, at);
+            while (true)
+            {
+                int candidate = index.Find(rolling);
+                if (candidate >= 0 && Equal(old, candidate, fresh, at))
+                {
+                    var (source, start, end) = ExtendMatch(old, candidate, fresh, at, literalStart);
+                    WriteInsert(operations, literals, fresh, literalStart, start);
+                    operations.WriteByte(Copy);
+                    Varint.Write(operations, source);
+                    Varint.Write(operations, end - start);
+
+                    literalStart = end;
+                    if (end > fresh.Length - Block)
+                    {
+                        return literalStart;
+                    }
+
+                    at = end;
+                    rolling = Hash(fresh, at);
+                    continue;
+                }
+
+                if (at == fresh.Length - Block)
+                {
+                    return literalStart;
+                }
+
+                rolling = (rolling - fresh[at] * LeadingWeight) * Prime + fresh[at + Block];
+                at++;
+            }
+        }
+
+        private static (int Source, int Start, int End) ExtendMatch(
+            byte[] old, int source, byte[] fresh, int start, int literalStart)
+        {
+            int end = start + Block;
+            int sourceEnd = source + Block;
+            while (start > literalStart && source > 0 && fresh[start - 1] == old[source - 1])
+            {
+                start--;
+                source--;
+            }
+
+            while (end < fresh.Length && sourceEnd < old.Length && fresh[end] == old[sourceEnd])
+            {
+                end++;
+                sourceEnd++;
+            }
+
+            return (source, start, end);
+        }
+
+        private static void WriteInsert(Stream operations, Stream literals, byte[] fresh, int start, int end)
+        {
+            if (start == end)
+            {
+                return;
+            }
+
+            operations.WriteByte(Insert);
+            Varint.Write(operations, end - start);
+            literals.Write(fresh, start, end - start);
+        }
+
+        private static uint ComputeLeadingWeight()
+        {
+            uint weight = 1;
+            for (int i = 1; i < Block; i++)
+            {
+                weight *= Prime;
+            }
+
+            return weight;
+        }
+
+        // The first block with a given hash wins. A hash hit still needs a byte comparison.
+        private readonly struct BlockIndex
+        {
+            private readonly int[] _offsets;
+            private readonly uint[] _keys;
+
+            public BlockIndex(byte[] old)
             {
                 int blocks = old.Length / Block;
                 int slots = 16;
@@ -37,105 +139,34 @@ namespace SyncGuard.Logic
                     slots <<= 1;
                 }
 
-                int mask = slots - 1;
-                var offsets = new int[slots]; // offset + 1; zero is an empty slot
-                var keys = new uint[slots];
+                _offsets = new int[slots];
+                _keys = new uint[slots];
                 for (int block = 0; block < blocks; block++)
                 {
                     int offset = block * Block;
                     uint hash = Hash(old, offset);
-                    int slot = (int)(hash * 2654435761u >> 7) & mask;
-                    while (offsets[slot] != 0 && keys[slot] != hash)
+                    int slot = FindSlot(hash);
+                    if (_offsets[slot] == 0)
                     {
-                        slot = (slot + 1) & mask;
+                        _offsets[slot] = offset + 1; // Zero marks an empty slot.
+                        _keys[slot] = hash;
                     }
-
-                    // The first block with a given content is as good as any other with the same content.
-                    if (offsets[slot] == 0)
-                    {
-                        offsets[slot] = offset + 1;
-                        keys[slot] = hash;
-                    }
-                }
-
-                uint power = 1;
-                for (int i = 1; i < Block; i++)
-                {
-                    power *= Prime;
-                }
-
-                int at = 0;
-                uint rolling = Hash(fresh, 0);
-                while (true)
-                {
-                    int slot = (int)(rolling * 2654435761u >> 7) & mask;
-                    while (offsets[slot] != 0 && keys[slot] != rolling)
-                    {
-                        slot = (slot + 1) & mask;
-                    }
-
-                    int candidate = offsets[slot] - 1;
-                    if (candidate >= 0 && Equal(old, candidate, fresh, at))
-                    {
-                        int freshStart = at;
-                        int oldStart = candidate;
-                        while (freshStart > literalStart && oldStart > 0 && fresh[freshStart - 1] == old[oldStart - 1])
-                        {
-                            freshStart--;
-                            oldStart--;
-                        }
-
-                        int freshEnd = at + Block;
-                        int oldEnd = candidate + Block;
-                        while (freshEnd < length && oldEnd < old.Length && fresh[freshEnd] == old[oldEnd])
-                        {
-                            freshEnd++;
-                            oldEnd++;
-                        }
-
-                        if (freshStart > literalStart)
-                        {
-                            ops.WriteByte(0);
-                            Varint.Write(ops, freshStart - literalStart);
-                            literals.Write(fresh, literalStart, freshStart - literalStart);
-                        }
-
-                        ops.WriteByte(1);
-                        Varint.Write(ops, oldStart);
-                        Varint.Write(ops, freshEnd - freshStart);
-                        at = freshEnd;
-                        literalStart = freshEnd;
-                        if (at + Block > length)
-                        {
-                            break;
-                        }
-
-                        rolling = Hash(fresh, at);
-                        continue;
-                    }
-
-                    if (at + Block >= length)
-                    {
-                        break;
-                    }
-
-                    rolling = (rolling - fresh[at] * power) * Prime + fresh[at + Block];
-                    at++;
                 }
             }
 
-            if (length > literalStart)
+            public int Find(uint hash) => _offsets[FindSlot(hash)] - 1;
+
+            private int FindSlot(uint hash)
             {
-                ops.WriteByte(0);
-                Varint.Write(ops, length - literalStart);
-                literals.Write(fresh, literalStart, length - literalStart);
-            }
+                int mask = _offsets.Length - 1;
+                int slot = (int)(hash * 2654435761u >> 7) & mask;
+                while (_offsets[slot] != 0 && _keys[slot] != hash)
+                {
+                    slot = (slot + 1) & mask;
+                }
 
-            var result = new MemoryStream();
-            Varint.Write(result, (int)ops.Length);
-            ops.WriteTo(result);
-            literals.WriteTo(result);
-            return result.ToArray();
+                return slot;
+            }
         }
 
         /// <summary>Throws <see cref="InvalidDataException"/> if the instructions do not fit the old file or the size given.</summary>
@@ -160,7 +191,7 @@ namespace SyncGuard.Logic
             while (position < opsEnd)
             {
                 byte kind = delta[position++];
-                if (kind == 0)
+                if (kind == Insert)
                 {
                     int count = Varint.Read(delta, ref position, opsEnd);
                     if (count > delta.Length - literal || count > freshSize - at)
@@ -172,7 +203,7 @@ namespace SyncGuard.Logic
                     literal += count;
                     at += count;
                 }
-                else if (kind == 1)
+                else if (kind == Copy)
                 {
                     int offset = Varint.Read(delta, ref position, opsEnd);
                     int count = Varint.Read(delta, ref position, opsEnd);
