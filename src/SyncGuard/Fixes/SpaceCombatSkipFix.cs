@@ -153,14 +153,20 @@ namespace SyncGuard.Fixes
         public static void Forget()
         {
             _promptedAreaState = null;
+            _dialogOpen = false;
+            _pendingChoice = PendingChoice.None;
+            ClearTurnState();
+            TargetsBuffer.Clear();
+            BuffsBuffer.Clear();
+        }
+
+        // Leaving space combat during a game tick should not touch a Unity message box.
+        private static void ClearTurnState()
+        {
             _awaitingChoiceAreaState = null;
             _decidedAreaState = null;
             _autoWinAreaState = null;
-            _dialogOpen = false;
-            _pendingChoice = PendingChoice.None;
             FirstPassDone.Clear();
-            TargetsBuffer.Clear();
-            BuffsBuffer.Clear();
         }
 
         public static void Reset()
@@ -272,18 +278,13 @@ namespace SyncGuard.Fixes
                 return;
             }
 
-            if (!IsReadyForSpaceCombatAction(game))
+            StarshipEntity? playerShip = ActivePlayerShip(game);
+            if (playerShip == null)
             {
                 return;
             }
 
-            StarshipEntity? playerShip = game.Player?.PlayerShip;
-            if (playerShip == null || !playerShip.IsInCombat)
-            {
-                return;
-            }
-
-            if (game.TurnController != null && game.TurnController.CombatRound > 1)
+            if (PastOpeningRound(game))
             {
                 // Mid-battle save load (CombatRound 2+): do not nag a battle the player already chose to fight.
                 _promptedAreaState = areaState;
@@ -394,30 +395,19 @@ namespace SyncGuard.Fixes
                 return true;
             }
 
+            // Always consume our private keys, even if the switch was disabled in transit.
             if (EffectiveActive)
             {
-                if (key == AutoWinSignalKey)
-                {
-                    ExecuteAutoVictory();
-                }
-                else
-                {
-                    ExecuteManualFightStart();
-                }
+                ExecuteChoice(key);
             }
 
             return false;
         }
 
-        private static void ExecuteManualFightStart()
+        private static void ExecuteChoice(uint key)
         {
-            if (!Game.HasInstance)
-            {
-                return;
-            }
-
-            Game? game = Game.Instance;
-            if (game == null || !(game.CurrentlyLoadedArea is BlueprintSpaceCombatArea))
+            Game? game = Game.HasInstance ? Game.Instance : null;
+            if (game == null || game.CurrentlyLoadedArea is not BlueprintSpaceCombatArea)
             {
                 return;
             }
@@ -428,10 +418,22 @@ namespace SyncGuard.Fixes
                 return;
             }
 
+            // The synchronized command releases the hold on every peer at the same tick.
             _awaitingChoiceAreaState = null;
             _decidedAreaState = areaState;
             _promptedAreaState = areaState;
+            if (key == AutoWinSignalKey)
+            {
+                ExecuteAutoVictory(game, areaState);
+            }
+            else
+            {
+                RestartAiTimer(game);
+            }
+        }
 
+        private static void RestartAiTimer(Game game)
+        {
             TurnController? turnController = game.TurnController;
             if (turnController != null && (turnController.IsAiTurn || AiBrainController.AutoCombat))
             {
@@ -440,28 +442,8 @@ namespace SyncGuard.Fixes
             }
         }
 
-        private static void ExecuteAutoVictory()
+        private static void ExecuteAutoVictory(Game game, AreaPersistentState areaState)
         {
-            if (!Game.HasInstance)
-            {
-                return;
-            }
-
-            Game? game = Game.Instance;
-            if (game == null || !(game.CurrentlyLoadedArea is BlueprintSpaceCombatArea))
-            {
-                return;
-            }
-
-            AreaPersistentState? areaState = game.LoadedAreaState;
-            if (areaState == null)
-            {
-                return;
-            }
-
-            _awaitingChoiceAreaState = null;
-            _decidedAreaState = areaState;
-            _promptedAreaState = areaState;
             _autoWinAreaState = areaState;
             FirstPassDone.Clear();
 
@@ -502,53 +484,68 @@ namespace SyncGuard.Fixes
                 return;
             }
 
-            if (!(game.CurrentlyLoadedArea is BlueprintSpaceCombatArea))
+            if (game.CurrentlyLoadedArea is not BlueprintSpaceCombatArea)
             {
                 if (_awaitingChoiceAreaState != null || _decidedAreaState != null || _autoWinAreaState != null)
                 {
-                    _awaitingChoiceAreaState = null;
-                    _decidedAreaState = null;
-                    _autoWinAreaState = null;
-                    FirstPassDone.Clear();
+                    ClearTurnState();
                 }
 
                 return;
             }
 
             AreaPersistentState? areaState = game.LoadedAreaState;
-            if (areaState == null || !IsReadyForSpaceCombatAction(game))
+            if (areaState == null)
             {
                 return;
             }
 
-            StarshipEntity? playerShip = game.Player?.PlayerShip;
-            if (playerShip == null || !playerShip.IsInCombat)
+            StarshipEntity? playerShip = ActivePlayerShip(game);
+            if (playerShip == null)
             {
                 return;
             }
 
-            if (!ReferenceEquals(areaState, _decidedAreaState) && !ReferenceEquals(areaState, _awaitingChoiceAreaState))
+            UpdateTurnHold(game, areaState, playerShip);
+            if (ReferenceEquals(areaState, _autoWinAreaState) && HasHostileInCombat(game, playerShip))
             {
-                if (game.TurnController != null && game.TurnController.CombatRound > 1)
-                {
-                    _decidedAreaState = areaState;
-                }
-                else if (HasHostileInCombat(game, playerShip))
-                {
-                    _awaitingChoiceAreaState = areaState;
-                }
+                FinishWave(game, areaState, playerShip);
+            }
+        }
+
+        private static bool PastOpeningRound(Game game) =>
+            game.TurnController != null && game.TurnController.CombatRound > 1;
+
+        private static StarshipEntity? ActivePlayerShip(Game game)
+        {
+            if (!IsReadyForSpaceCombatAction(game))
+            {
+                return null;
             }
 
-            if (_autoWinAreaState == null || !ReferenceEquals(areaState, _autoWinAreaState))
+            StarshipEntity? ship = game.Player?.PlayerShip;
+            return ship != null && ship.IsInCombat ? ship : null;
+        }
+
+        private static void UpdateTurnHold(Game game, AreaPersistentState areaState, StarshipEntity playerShip)
+        {
+            if (ReferenceEquals(areaState, _decidedAreaState) || ReferenceEquals(areaState, _awaitingChoiceAreaState))
             {
                 return;
             }
 
-            if (!HasHostileInCombat(game, playerShip))
+            if (PastOpeningRound(game))
             {
-                return;
+                _decidedAreaState = areaState;
             }
+            else if (HasHostileInCombat(game, playerShip))
+            {
+                _awaitingChoiceAreaState = areaState;
+            }
+        }
 
+        private static void FinishWave(Game game, AreaPersistentState areaState, StarshipEntity playerShip)
+        {
             try
             {
                 CompleteTimeSurvival(areaState);
