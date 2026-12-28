@@ -30,7 +30,6 @@ namespace SyncGuard.Diagnostics
     internal static class DesyncObserver
     {
         private const string Feature = "desync";
-        private const int MaxPrintedObjects = 40;
 
         private static readonly HashRing History = new HashRing(512);
         private static readonly List<int> Scratch = new List<int>();
@@ -410,67 +409,23 @@ namespace SyncGuard.Diagnostics
 
         private static void Compare(DesyncIncident incident, int actor, DigestTable theirs)
         {
-            LocalDigest mine = incident.Digest;
-            DigestDiff diff = DigestTable.Compare(mine.Table, theirs);
-            string who = "actor " + actor;
+            var report = DigestReport.Compare(incident.Digest, theirs, ActorName(actor));
+            Log.Warn("[Desync] " + string.Join("\n  ", report.Summary));
+            LastSummary += "\n" + string.Join("\n", report.Summary);
+            ReportWriter.Append(incident.Folder, report.Full);
+        }
+
+        private static string ActorName(int actor)
+        {
             foreach (PlayerRef player in SessionWatcher.Snapshot)
             {
                 if (player.Actor == actor)
                 {
-                    who = player.Display;
-                    break;
+                    return player.Display;
                 }
             }
 
-            var lines = new List<string>();
-            if (diff.IsEmpty)
-            {
-                lines.Add("Compared with " + who + " at tick " + theirs.Tick + ": all " + mine.Table.Count
-                    + " pieces match. The difference is in state this digest does not break down.");
-            }
-            else
-            {
-                lines.Add("Compared with " + who + " at tick " + theirs.Tick + ": " + diff.Different.Count
-                    + " pieces differ, " + diff.OnlyMine.Count + " exist only here, " + diff.OnlyTheirs.Count + " only there.");
-                var names = new List<string>();
-                foreach (ulong key in diff.Different)
-                {
-                    names.Add("differs: " + mine.Label(key));
-                }
-
-                foreach (ulong key in diff.OnlyMine)
-                {
-                    names.Add("only here: " + mine.Label(key));
-                }
-
-                names.Sort(StringComparer.Ordinal);
-                for (int i = 0; i < names.Count && i < MaxPrintedObjects; i++)
-                {
-                    lines.Add("  " + names[i]);
-                }
-
-                if (names.Count > MaxPrintedObjects)
-                {
-                    lines.Add("  ... and " + (names.Count - MaxPrintedObjects) + " more (see the report file)");
-                }
-            }
-
-            Log.Warn("[Desync] " + string.Join("\n  ", lines));
-            LastSummary += "\n" + string.Join("\n", lines);
-
-            // The report keeps the complete list.
-            var full = new List<string> { "== " + lines[0] + " ==" };
-            foreach (ulong key in diff.Different)
-            {
-                full.Add("  differs: " + mine.Label(key));
-            }
-
-            foreach (ulong key in diff.OnlyMine)
-            {
-                full.Add("  only here: " + mine.Label(key));
-            }
-
-            ReportWriter.Append(incident.Folder, full);
+            return "actor " + actor;
         }
     }
 }
