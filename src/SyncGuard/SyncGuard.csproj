@@ -53,6 +53,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AdditionalFiles Include="Fixes/FixCatalog.xml" />
+    <ProjectReference Include="../../tools/SyncGuard.Generator/SyncGuard.Generator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Game-independent logic, shared as source with the unit tests. -->
     <Compile Include="../SyncGuard.Logic/**/*.cs" LinkBase="Logic" />
   </ItemGroup>

@@ -6,8 +6,10 @@ using System.Linq;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using SyncGuard.Core;
+using SyncGuard.Generator;
 using SyncGuard.Logic;
 
 namespace SyncGuard.Pack
@@ -98,7 +100,12 @@ namespace SyncGuard.Pack
                 ? info == version || info?.StartsWith(version + "+", StringComparison.Ordinal) == true
                 : info == version + "+" + revision, "DLL was built for a different source commit");
 
-            // The release build always runs at /build, with portable symbols and SHA-256 document hashes.
+            CheckSources(pdb, root, nexus, local: revision == "-");
+        }
+
+        // Release builds run at /build and use portable symbols with SHA-256 document hashes.
+        private static void CheckSources(MetadataReader pdb, string root, bool nexus, bool local)
+        {
             var sources = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
                 .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
                 .Where(path => !path.Contains("/obj/") && !path.Contains("/bin/")).ToHashSet();
@@ -111,18 +118,28 @@ namespace SyncGuard.Pack
                 sources.Add("installer/SyncGuard.Setup/InstallerCore.cs");
                 sources.Add("installer/SyncGuard.Setup/UpdateBackup.cs");
             }
+            string obj = nexus ? "/build/src/SyncGuard/obj/Nexus/" : "/build/src/SyncGuard/obj/";
+            const string catalog = "SyncGuard.Generator/SyncGuard.Generator.CatalogGenerator/FixCatalog.g.cs";
+            bool needsCatalog = true;
             foreach (var handle in pdb.Documents)
             {
                 var document = pdb.GetDocument(handle);
                 string name = pdb.GetString(document.Name);
-                if (nexus && revision == "-")
+                if (local)
                 {
                     name = LocalDocument(root, name);
                 }
-                if (name.StartsWith("/build/src/SyncGuard/obj/", StringComparison.Ordinal))
+                if (name == obj + "Release/SyncGuard.AssemblyInfo.cs" || name == obj + "Debug/SyncGuard.AssemblyInfo.cs")
                 {
-                    Require(!nexus || name is "/build/src/SyncGuard/obj/Nexus/Release/SyncGuard.AssemblyInfo.cs"
-                        or "/build/src/SyncGuard/obj/Nexus/Debug/SyncGuard.AssemblyInfo.cs", "unexpected generated PDB source: " + name);
+                    continue;
+                }
+                if (needsCatalog && (name == obj + "Release/" + catalog || name == obj + "Debug/" + catalog))
+                {
+                    string xml = File.ReadAllText(Path.Combine(root, "src/SyncGuard/Fixes/FixCatalog.xml"));
+                    byte[] expected = Encoding.UTF8.GetBytes(FixCatalogSource.Render(xml));
+                    Require(SHA256.HashData(expected).AsSpan().SequenceEqual(pdb.GetBlobBytes(document.Hash)),
+                        "changed generated source: " + name);
+                    needsCatalog = false;
                     continue;
                 }
                 const string prefix = "/build/";
@@ -131,6 +148,7 @@ namespace SyncGuard.Pack
                 byte[] hash = SHA256.HashData(File.ReadAllBytes(Path.Combine(root, name.Substring(prefix.Length))));
                 Require(hash.AsSpan().SequenceEqual(pdb.GetBlobBytes(document.Hash)), "changed source: " + name);
             }
+            Require(!needsCatalog, "missing generated source: " + catalog);
             Require(sources.Count == 0, "missing PDB sources: " + string.Join(", ", sources));
         }
 

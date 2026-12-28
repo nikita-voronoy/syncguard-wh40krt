@@ -34,6 +34,19 @@ dotnet format style tests/SyncGuard.Logic.Tests --verify-no-changes --severity i
   --diagnostics IDE0005 IDE0011 IDE0036 IDE0044 IDE0065 IDE1006
 ```
 
+## Adding a fix
+
+Give the fix a unique, revisioned `Id`, an `Install()` method and a `SetActive(bool)`
+method. Add its switch to `Settings` and the settings menu. Register it once in
+[FixCatalog.xml](src/SyncGuard/Fixes/FixCatalog.xml) in patch installation order.
+Use `shared` for changes to simulation or hashing. Use `local` only for repairs
+that can run on one machine without requiring agreement from the other players.
+
+The SDK runs [a source generator](tools/SyncGuard.Generator) at compile time.
+It binds the methods and reads the switch through a delegate so changing settings
+still works. The offline package check regenerates the source and compares its
+checksum to the portable PDB. No generator assembly is installed with the mod.
+
 ## Commit messages
 
 This repository uses **Conventional Commits** to calculate stable release versions.
