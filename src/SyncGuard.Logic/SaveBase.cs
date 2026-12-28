@@ -1,9 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace SyncGuard.Logic
 {
@@ -197,28 +194,63 @@ namespace SyncGuard.Logic
             return raw;
         }
 
-        internal static byte[] Write(List<SaveEntryInfo> entries, List<ArraySegment<byte>> packed, out byte[] id)
+        // The file format stores all headers before all packed bytes. Append both in
+        // one call so a reused entry cannot get separated from its data or reordered.
+        internal sealed class Builder
         {
-            id = SaveFormat.ManifestId(entries);
-            var file = new MemoryStream();
-            file.Write(Magic, 0, Magic.Length);
-            file.Write(id, 0, 32);
-            Varint.Write(file, entries.Count);
-            foreach (SaveEntryInfo entry in entries)
+            private readonly List<SaveEntryInfo> _entries;
+            private readonly List<ArraySegment<byte>> _packed;
+
+            public Builder(int capacity = 0)
             {
-                SaveFormat.WriteName(file, entry.Name);
-                Varint.Write(file, entry.RawSize);
-                file.Write(entry.Hash, 0, 32);
-                file.WriteByte(entry.Codec);
-                Varint.Write(file, entry.PackedSize);
+                _entries = new List<SaveEntryInfo>(capacity);
+                _packed = new List<ArraySegment<byte>>(capacity);
             }
 
-            foreach (ArraySegment<byte> part in packed)
+            public int Count => _entries.Count;
+
+            public void Reuse(string name, byte[] hash, SaveLocation stored)
             {
-                file.Write(part.Array!, part.Offset, part.Count);
+                SaveEntryInfo entry = stored.Entry;
+                Add(name, entry.RawSize, hash, entry.Codec, stored.Base.Packed(entry));
             }
 
-            return file.ToArray();
+            public byte[] Compress(string name, byte[] raw, byte[] hash, ISaveCodec codec)
+            {
+                byte[] packed = codec.Pack(raw, 0, raw.Length);
+                Add(name, raw.Length, hash, codec.Id, new ArraySegment<byte>(packed));
+                return packed;
+            }
+
+            public void Add(string name, int rawSize, byte[] hash, byte codec, ArraySegment<byte> bytes)
+            {
+                _entries.Add(new SaveEntryInfo(name, rawSize, hash, codec, 0, bytes.Count));
+                _packed.Add(bytes);
+            }
+
+            public byte[] Write(out byte[] id)
+            {
+                id = SaveFormat.ManifestId(_entries);
+                using var file = new MemoryStream();
+                file.Write(Magic, 0, Magic.Length);
+                file.Write(id, 0, 32);
+                Varint.Write(file, _entries.Count);
+                foreach (SaveEntryInfo entry in _entries)
+                {
+                    SaveFormat.WriteName(file, entry.Name);
+                    Varint.Write(file, entry.RawSize);
+                    file.Write(entry.Hash, 0, 32);
+                    file.WriteByte(entry.Codec);
+                    Varint.Write(file, entry.PackedSize);
+                }
+
+                foreach (ArraySegment<byte> part in _packed)
+                {
+                    file.Write(part.Array!, part.Offset, part.Count);
+                }
+
+                return file.ToArray();
+            }
         }
     }
 

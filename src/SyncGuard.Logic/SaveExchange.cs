@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -68,8 +67,7 @@ namespace SyncGuard.Logic
             var stats = new SaveExchangeStats();
             Func<byte[], SaveLocation?> find = Finder(here);
             var body = new MemoryStream();
-            var entries = new List<SaveEntryInfo>();
-            var packed = new List<ArraySegment<byte>>();
+            var cache = new SaveBase.Builder();
             foreach (KeyValuePair<string, byte[]> file in files)
             {
                 string name = file.Key;
@@ -83,15 +81,12 @@ namespace SyncGuard.Logic
                 byte[]? whole = null;
                 if (kept != null && kept.Entry.RawSize == raw.Length)
                 {
-                    entries.Add(new SaveEntryInfo(name, raw.Length, hash, kept.Entry.Codec, 0, kept.Entry.PackedSize));
-                    packed.Add(kept.Base.Packed(kept.Entry));
+                    cache.Reuse(name, hash, kept);
                 }
                 else
                 {
                     kept = null;
-                    whole = codec.Pack(raw, 0, raw.Length);
-                    entries.Add(new SaveEntryInfo(name, raw.Length, hash, codec.Id, 0, whole.Length));
-                    packed.Add(new ArraySegment<byte>(whole));
+                    whole = cache.Compress(name, raw, hash, codec);
                 }
 
                 if (there != null && there.Contains(hash))
@@ -159,7 +154,7 @@ namespace SyncGuard.Logic
                 }
             }
 
-            byte[] baseFile = SaveBase.Write(entries, packed, out byte[] payloadId);
+            byte[] baseFile = cache.Write(out byte[] payloadId);
             var package = new MemoryStream();
             package.Write(Magic, 0, Magic.Length);
             package.Write(payloadId, 0, 32);
@@ -175,17 +170,14 @@ namespace SyncGuard.Logic
         /// </summary>
         public static byte[] Describe(IEnumerable<KeyValuePair<string, byte[]>> files, ISaveCodec codec, out byte[] id, out int count)
         {
-            var entries = new List<SaveEntryInfo>();
-            var packed = new List<ArraySegment<byte>>();
+            var cache = new SaveBase.Builder();
             foreach (KeyValuePair<string, byte[]> file in files)
             {
-                byte[] whole = codec.Pack(file.Value, 0, file.Value.Length);
-                entries.Add(new SaveEntryInfo(file.Key, file.Value.Length, SaveFormat.Sha256(file.Value), codec.Id, 0, whole.Length));
-                packed.Add(new ArraySegment<byte>(whole));
+                cache.Compress(file.Key, file.Value, SaveFormat.Sha256(file.Value), codec);
             }
 
-            count = entries.Count;
-            return SaveBase.Write(entries, packed, out id);
+            count = cache.Count;
+            return cache.Write(out id);
         }
 
         /// <summary>
@@ -213,8 +205,7 @@ namespace SyncGuard.Logic
             }
 
             var stats = new SaveExchangeStats { PackageBytes = package.Length };
-            var entries = new List<SaveEntryInfo>(Math.Min(count, 4096));
-            var packed = new List<ArraySegment<byte>>(Math.Min(count, 4096));
+            var cache = new SaveBase.Builder(Math.Min(count, 4096));
             for (int i = 0; i < count; i++)
             {
                 if (position > package.Length - 2)
@@ -250,8 +241,7 @@ namespace SyncGuard.Logic
                     }
 
                     raw = held.Base.ReadRaw(held.Entry, codecs);
-                    entries.Add(new SaveEntryInfo(name, rawSize, hash, held.Entry.Codec, 0, held.Entry.PackedSize));
-                    packed.Add(held.Base.Packed(held.Entry));
+                    cache.Reuse(name, hash, held);
                     stats.Same++;
                 }
                 else if (kind == KindWhole)
@@ -264,8 +254,7 @@ namespace SyncGuard.Logic
 
                     raw = codecs(codecId).Unpack(package, position, size, rawSize);
                     Check(name, raw, hash);
-                    entries.Add(new SaveEntryInfo(name, rawSize, hash, codecId, 0, size));
-                    packed.Add(new ArraySegment<byte>(package, position, size));
+                    cache.Add(name, rawSize, hash, codecId, new ArraySegment<byte>(package, position, size));
                     position += size;
                     stats.Whole++;
                 }
@@ -294,9 +283,7 @@ namespace SyncGuard.Logic
                     position += size;
                     raw = BlockDelta.Apply(old.Base.ReadRaw(old.Entry, codecs), delta, rawSize);
                     Check(name, raw, hash);
-                    byte[] again = codec.Pack(raw, 0, raw.Length);
-                    entries.Add(new SaveEntryInfo(name, rawSize, hash, codec.Id, 0, again.Length));
-                    packed.Add(new ArraySegment<byte>(again));
+                    cache.Compress(name, raw, hash, codec);
                     stats.Patched++;
                 }
                 else
@@ -314,7 +301,7 @@ namespace SyncGuard.Logic
                 throw new InvalidDataException("the package is longer than its list of files");
             }
 
-            byte[] baseFile = SaveBase.Write(entries, packed, out byte[] id);
+            byte[] baseFile = cache.Write(out byte[] id);
             if (!SaveFormat.Same(id, payloadId))
             {
                 throw new InvalidDataException("the rebuilt save is not the one the package names");
