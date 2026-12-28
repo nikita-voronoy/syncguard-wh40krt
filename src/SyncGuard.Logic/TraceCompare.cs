@@ -285,7 +285,8 @@ namespace SyncGuard.Logic
         }
 
         /// <summary>Fills the lists with the events that have no counterpart on the other side.</summary>
-        public static void Diff(List<TraceEvent> a, List<TraceEvent> b, bool unordered, List<TraceEvent> onlyA, List<TraceEvent> onlyB)
+        public static void Diff(
+            List<TraceEvent> a, List<TraceEvent> b, bool unordered, List<TraceEvent> onlyA, List<TraceEvent> onlyB)
         {
             int prefix = 0;
             int suffix = 0;
@@ -303,44 +304,99 @@ namespace SyncGuard.Logic
                 }
             }
 
-            int n = a.Count - prefix - suffix;
-            int m = b.Count - prefix - suffix;
-            if (n == 0 && m == 0)
+            var left = new EventRange(a, prefix, suffix);
+            var right = new EventRange(b, prefix, suffix);
+            if (left.Count == 0 || right.Count == 0)
             {
+                left.AppendFrom(0, onlyA);
+                right.AppendFrom(0, onlyB);
                 return;
             }
 
-            if (unordered || (long)n * m > MaxLcsCells)
+            // Bound the memory used by the longest common subsequence table.
+            if (unordered || (long)left.Count * right.Count > MaxLcsCells)
             {
-                Unordered(a, prefix, n, b, prefix, m, onlyA, onlyB);
+                var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+                AddUnmatched(left, right, onlyA, counts);
+                counts.Clear();
+                AddUnmatched(right, left, onlyB, counts);
                 return;
             }
 
-            // Longest common subsequence of the two middles; what is not on it has no counterpart.
-            var keysA = new string[n];
-            var keysB = new string[m];
-            for (int i = 0; i < n; i++)
+            Ordered(left, right, onlyA, onlyB);
+        }
+
+        // A view of a journal after trimming matching ends, without copying events.
+        private readonly struct EventRange
+        {
+            private readonly List<TraceEvent> _events;
+            private readonly int _start;
+
+            public EventRange(List<TraceEvent> events, int prefix, int suffix)
             {
-                keysA[i] = a[prefix + i].Key;
+                _events = events;
+                _start = prefix;
+                Count = events.Count - prefix - suffix;
             }
 
-            for (int j = 0; j < m; j++)
-            {
-                keysB[j] = b[prefix + j].Key;
-            }
+            public int Count { get; }
 
-            var length = new int[n + 1, m + 1];
-            for (int i = n - 1; i >= 0; i--)
+            public TraceEvent this[int index] => _events[_start + index];
+
+            public void AppendFrom(int index, List<TraceEvent> destination)
             {
-                for (int j = m - 1; j >= 0; j--)
+                for (int i = index; i < Count; i++)
                 {
-                    length[i, j] = keysA[i] == keysB[j] ? length[i + 1, j + 1] + 1 : Math.Max(length[i + 1, j], length[i, j + 1]);
+                    destination.Add(this[i]);
                 }
             }
 
+            public string[] Keys()
+            {
+                var keys = new string[Count];
+                for (int i = 0; i < Count; i++)
+                {
+                    keys[i] = this[i].Key;
+                }
+
+                return keys;
+            }
+        }
+
+        // Compare as multisets. Consume the first matching occurrences so surplus
+        // events retain their original order and their own stack sites.
+        private static void AddUnmatched(
+            EventRange source, EventRange other, List<TraceEvent> unmatched, Dictionary<string, int> counts)
+        {
+            for (int i = 0; i < other.Count; i++)
+            {
+                string key = other[i].Key;
+                counts[key] = counts.TryGetValue(key, out int seen) ? seen + 1 : 1;
+            }
+
+            for (int i = 0; i < source.Count; i++)
+            {
+                TraceEvent item = source[i];
+                string key = item.Key;
+                if (counts.TryGetValue(key, out int left) && left > 0)
+                {
+                    counts[key] = left - 1;
+                }
+                else
+                {
+                    unmatched.Add(item);
+                }
+            }
+        }
+
+        private static void Ordered(EventRange a, EventRange b, List<TraceEvent> onlyA, List<TraceEvent> onlyB)
+        {
+            string[] keysA = a.Keys();
+            string[] keysB = b.Keys();
+            int[,] length = CommonSubsequenceLengths(keysA, keysB);
             int x = 0;
             int y = 0;
-            while (x < n && y < m)
+            while (x < a.Count && y < b.Count)
             {
                 if (keysA[x] == keysB[y])
                 {
@@ -349,70 +405,33 @@ namespace SyncGuard.Logic
                 }
                 else if (length[x + 1, y] >= length[x, y + 1])
                 {
-                    onlyA.Add(a[prefix + x]);
-                    x++;
+                    // Prefer the first journal on ties to keep the diagnosis stable.
+                    onlyA.Add(a[x++]);
                 }
                 else
                 {
-                    onlyB.Add(b[prefix + y]);
-                    y++;
+                    onlyB.Add(b[y++]);
                 }
             }
 
-            for (; x < n; x++)
-            {
-                onlyA.Add(a[prefix + x]);
-            }
-
-            for (; y < m; y++)
-            {
-                onlyB.Add(b[prefix + y]);
-            }
+            a.AppendFrom(x, onlyA);
+            b.AppendFrom(y, onlyB);
         }
 
-        private static void Unordered(
-            List<TraceEvent> a, int startA, int countA, List<TraceEvent> b, int startB, int countB,
-            List<TraceEvent> onlyA, List<TraceEvent> onlyB)
+        private static int[,] CommonSubsequenceLengths(string[] a, string[] b)
         {
-            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (int j = 0; j < countB; j++)
+            var length = new int[a.Length + 1, b.Length + 1];
+            for (int i = a.Length - 1; i >= 0; i--)
             {
-                string key = b[startB + j].Key;
-                counts[key] = counts.TryGetValue(key, out int seen) ? seen + 1 : 1;
-            }
-
-            for (int i = 0; i < countA; i++)
-            {
-                string key = a[startA + i].Key;
-                if (counts.TryGetValue(key, out int left) && left > 0)
+                for (int j = b.Length - 1; j >= 0; j--)
                 {
-                    counts[key] = left - 1;
-                }
-                else
-                {
-                    onlyA.Add(a[startA + i]);
+                    length[i, j] = a[i] == b[j]
+                        ? length[i + 1, j + 1] + 1
+                        : Math.Max(length[i + 1, j], length[i, j + 1]);
                 }
             }
 
-            counts.Clear();
-            for (int i = 0; i < countA; i++)
-            {
-                string key = a[startA + i].Key;
-                counts[key] = counts.TryGetValue(key, out int seen) ? seen + 1 : 1;
-            }
-
-            for (int j = 0; j < countB; j++)
-            {
-                string key = b[startB + j].Key;
-                if (counts.TryGetValue(key, out int left) && left > 0)
-                {
-                    counts[key] = left - 1;
-                }
-                else
-                {
-                    onlyB.Add(b[startB + j]);
-                }
-            }
+            return length;
         }
     }
 }
