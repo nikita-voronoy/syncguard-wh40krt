@@ -35,12 +35,12 @@ namespace SyncGuard.Pack
                 CheckNexusManifest(root, manifest.RootElement, version);
                 CheckNexusCode(dll.GetMetadataReader());
             }
-            CheckSymbols(dll, files["SyncGuard.pdb"], root, version, revision, nexus);
             if (nexus || revision != "-")
             {
                 CheckResources(dll, root, "src/SyncGuard", new Dictionary<string, byte[]>());
             }
 
+            CheckSymbols(dll, files["SyncGuard.pdb"], root, version, revision, nexus);
             string update = Path.Combine(mod, UpdatePackage.FileName);
             Require(File.Exists(update) == signed, signed ? "missing signed update" : "unexpected update");
             if (signed)
@@ -118,9 +118,9 @@ namespace SyncGuard.Pack
                 sources.Add("installer/SyncGuard.Setup/InstallerCore.cs");
                 sources.Add("installer/SyncGuard.Setup/UpdateBackup.cs");
             }
+
+            var generated = GeneratedSources(root);
             string obj = nexus ? "/build/src/SyncGuard/obj/Nexus/" : "/build/src/SyncGuard/obj/";
-            const string catalog = "SyncGuard.Generator/SyncGuard.Generator.CatalogGenerator/FixCatalog.g.cs";
-            bool needsCatalog = true;
             foreach (var handle in pdb.Documents)
             {
                 var document = pdb.GetDocument(handle);
@@ -129,27 +129,55 @@ namespace SyncGuard.Pack
                 {
                     name = LocalDocument(root, name);
                 }
-                if (name == obj + "Release/SyncGuard.AssemblyInfo.cs" || name == obj + "Debug/SyncGuard.AssemblyInfo.cs")
+
+                byte[] hash = pdb.GetBlobBytes(document.Hash);
+                if (name.StartsWith(obj, StringComparison.Ordinal))
                 {
+                    CheckGeneratedSource(name.Substring(obj.Length), hash, generated);
                     continue;
                 }
-                if (needsCatalog && (name == obj + "Release/" + catalog || name == obj + "Debug/" + catalog))
-                {
-                    string xml = File.ReadAllText(Path.Combine(root, "src/SyncGuard/Fixes/FixCatalog.xml"));
-                    byte[] expected = Encoding.UTF8.GetBytes(FixCatalogSource.Render(xml));
-                    Require(SHA256.HashData(expected).AsSpan().SequenceEqual(pdb.GetBlobBytes(document.Hash)),
-                        "changed generated source: " + name);
-                    needsCatalog = false;
-                    continue;
-                }
+
                 const string prefix = "/build/";
                 Require(name.StartsWith(prefix, StringComparison.Ordinal) && sources.Remove(name.Substring(prefix.Length)),
                     "unexpected PDB source: " + name);
-                byte[] hash = SHA256.HashData(File.ReadAllBytes(Path.Combine(root, name.Substring(prefix.Length))));
-                Require(hash.AsSpan().SequenceEqual(pdb.GetBlobBytes(document.Hash)), "changed source: " + name);
+                byte[] bytes = File.ReadAllBytes(Path.Combine(root, name.Substring(prefix.Length)));
+                Require(SHA256.HashData(bytes).AsSpan().SequenceEqual(hash), "changed source: " + name);
             }
-            Require(!needsCatalog, "missing generated source: " + catalog);
+
+            Require(generated.Count == 0, "missing generated sources: " + string.Join(", ", generated.Keys));
             Require(sources.Count == 0, "missing PDB sources: " + string.Join(", ", sources));
+        }
+
+        private static Dictionary<string, byte[]> GeneratedSources(string root)
+        {
+            const string generator = "SyncGuard.Generator/SyncGuard.Generator.CatalogGenerator/";
+            var expected = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            string project = Path.Combine(root, "src/SyncGuard");
+            string catalog = Path.Combine(project, "Fixes/FixCatalog.xml");
+            if (!File.Exists(catalog))
+            {
+                // Releases before the catalog have no generator documents at all.
+                return expected;
+            }
+
+            string fixes = FixCatalogSource.Render(File.ReadAllText(catalog));
+            string keys = TextKeysSource.Render(File.ReadAllText(Path.Combine(project, "Localization/enGB.xml")));
+            expected.Add(generator + "FixCatalog.g.cs", Encoding.UTF8.GetBytes(fixes));
+            expected.Add(generator + "TextKeys.g.cs", Encoding.UTF8.GetBytes(keys));
+            return expected;
+        }
+
+        private static void CheckGeneratedSource(string path, byte[] hash, Dictionary<string, byte[]> expected)
+        {
+            string[] parts = path.Split('/', 2);
+            Require(parts.Length == 2 && parts[0] is "Debug" or "Release", "unexpected PDB configuration: " + path);
+            if (parts[1] == "SyncGuard.AssemblyInfo.cs")
+            {
+                return;
+            }
+
+            Require(expected.Remove(parts[1], out byte[]? bytes), "unexpected generated PDB source: " + path);
+            Require(SHA256.HashData(bytes!).AsSpan().SequenceEqual(hash), "changed generated source: " + path);
         }
 
         private static void CheckResources(PEReader file, string root, string project, Dictionary<string, byte[]> expected)

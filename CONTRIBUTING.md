@@ -87,6 +87,10 @@ The mod reads the current game locale when it displays text. To add a language, 
 after the game's locale, for example `deDE.xml`. Keep the keys and numbered placeholders.
 You can reorder placeholders to match the grammar of the translation. Use `&#10;` for line breaks.
 
+The compiler generates the mod's C# constants from the English catalog. For example,
+`strings.Get(MenuText.TabPlay)` looks up `Menu.Tab.Play`. Use a capital letter at the
+start of each key segment. The generator rejects names that would collide in C#.
+
 Rebuild the mod to embed the XML in `SyncGuard.dll`. This keeps a hot reload or peer update
 self-contained. Missing strings fall back to English. Capture `L10n.Current` on the game
 thread before passing a report to a worker.

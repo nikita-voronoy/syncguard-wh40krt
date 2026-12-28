@@ -1,0 +1,8 @@
+<Project>
+  <!-- Shared by the mod and the two standalone consumers of its report code. -->
+  <ItemGroup>
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)../../src/SyncGuard/Localization/enGB.xml" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)SyncGuard.Generator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+</Project>
