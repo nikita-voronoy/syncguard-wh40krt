@@ -4,29 +4,19 @@ namespace SyncGuard.Logic
 {
     public enum ResyncDecision
     {
-        /// <summary>Load the host's state for everyone.</summary>
         Resync,
-
-        /// <summary>The desync came back right after a resync: reloading does not help. Automatic resync stops now.</summary>
+        /// <summary>The same symptom returned as soon as play resumed.</summary>
         StopDidNotHold,
-
-        /// <summary>Too many resyncs in a short time. Automatic resync stops now.</summary>
+        /// <summary>The session already used its reload budget for this window.</summary>
         StopTooMany,
-
-        /// <summary>Automatic resync had already stopped.</summary>
+        /// <summary>A previous decision already disabled automatic resync.</summary>
         Stopped,
     }
 
     /// <summary>
-    /// Decides whether the host answers a serious desync by loading its state for everyone.
-    ///
-    /// A resync repairs a desync whose cause has passed. It cannot repair one whose cause is still
-    /// there after the load: the session then drifts apart again at once, and reloading in a loop
-    /// only takes the game away from the players. Seen live on 2026-11-20: an effect that started
-    /// anew on every load desynced the session eight to ten seconds after each of three resyncs in
-    /// two minutes. So a desync that returns within <see cref="HoldSeconds"/> of play after an
-    /// automatic resync stops automatic resync until the session is left; so does a third resync
-    /// within ten minutes.
+    /// Protects the session from an automatic reload loop. A recurring effect once caused
+    /// a fresh desync eight seconds into every reload. Stop on that first relapse, or on
+    /// a fourth attempt in ten minutes, until the players leave the room.
     /// </summary>
     public sealed class ResyncGovernor
     {
@@ -34,87 +24,91 @@ namespace SyncGuard.Logic
         public const double WindowSeconds = 600;
         public const double HoldSeconds = 45;
 
-        private readonly List<double> _started = new List<double>();
-        private double _resumedAt = double.NaN;
-        private bool _waitingToResume;
-        private bool _sawLoading;
+        private enum LoadPhase
+        {
+            Idle,
+            Requested,
+            Loading,
+        }
+
+        private readonly Queue<double> _starts = new Queue<double>(MaxPerWindow);
+        private LoadPhase _phase;
+        private double? _resumedAt;
 
         public bool IsStopped { get; private set; }
 
-        /// <summary>Whether a serious desync right now would be answered with a resync. Changes nothing.</summary>
-        public bool WouldResync(double now)
+        /// <summary>Preview the decision without consuming a slot or stopping automatic resync.</summary>
+        public bool WouldResync(double now) => Evaluate(now) == ResyncDecision.Resync;
+
+        public ResyncDecision OnSeriousDesync(double now)
         {
-            return !IsStopped && !WithinHold(now) && Recent(now) < MaxPerWindow;
+            ResyncDecision decision = Evaluate(now);
+            if (decision is ResyncDecision.StopDidNotHold or ResyncDecision.StopTooMany)
+            {
+                IsStopped = true;
+            }
+
+            return decision;
         }
 
-        /// <summary>A serious desync was reported.</summary>
-        public ResyncDecision OnSeriousDesync(double now)
+        private ResyncDecision Evaluate(double now)
         {
             if (IsStopped)
             {
                 return ResyncDecision.Stopped;
             }
 
-            if (WithinHold(now))
+            if (_resumedAt is double resumedAt && now - resumedAt <= HoldSeconds)
             {
-                IsStopped = true;
                 return ResyncDecision.StopDidNotHold;
             }
 
-            if (Recent(now) >= MaxPerWindow)
+            // Starts arrive in time order. The oldest of the last three decides the limit.
+            if (_starts.Count == MaxPerWindow && now - _starts.Peek() <= WindowSeconds)
             {
-                IsStopped = true;
                 return ResyncDecision.StopTooMany;
             }
 
             return ResyncDecision.Resync;
         }
 
-        /// <summary>An automatic resync has begun: the game is saving and everyone will load.</summary>
+        /// <summary>Count an automatic load only once the game accepts it.</summary>
         public void Started(double now)
         {
-            _started.Add(now);
-            _waitingToResume = true;
-            _sawLoading = false;
-            _resumedAt = double.NaN;
+            if (_starts.Count == MaxPerWindow)
+            {
+                _starts.Dequeue();
+            }
+
+            _starts.Enqueue(now);
+            _phase = LoadPhase.Requested;
+            _resumedAt = null;
         }
 
-        /// <summary>Called while a load is going on.</summary>
         public void Loading()
         {
-            _sawLoading |= _waitingToResume;
+            if (_phase == LoadPhase.Requested)
+            {
+                _phase = LoadPhase.Loading;
+            }
         }
 
-        /// <summary>Called while the session is being played. The first call after a resync's load marks the moment play went on.</summary>
         public void Playing(double now)
         {
-            if (_waitingToResume && _sawLoading)
+            // Playing can still describe the old session between the request and the load.
+            if (_phase == LoadPhase.Loading)
             {
-                _waitingToResume = false;
                 _resumedAt = now;
+                _phase = LoadPhase.Idle;
             }
         }
 
         public void Reset()
         {
-            _started.Clear();
-            _resumedAt = double.NaN;
-            _waitingToResume = false;
-            _sawLoading = false;
+            _starts.Clear();
+            _phase = LoadPhase.Idle;
+            _resumedAt = null;
             IsStopped = false;
-        }
-
-        // Between the start of a resync and the moment play goes on nothing is simulated; a desync reported
-        // then belongs to the session that is being replaced.
-        private bool WithinHold(double now)
-        {
-            return !_waitingToResume && !double.IsNaN(_resumedAt) && now - _resumedAt <= HoldSeconds;
-        }
-
-        private int Recent(double now)
-        {
-            _started.RemoveAll(time => now - time > WindowSeconds);
-            return _started.Count;
         }
     }
 }

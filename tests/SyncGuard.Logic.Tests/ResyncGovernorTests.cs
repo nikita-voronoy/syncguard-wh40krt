@@ -51,6 +51,25 @@ namespace SyncGuard.Logic.Tests
             Check.Equal(ResyncDecision.Resync, governor.OnSeriousDesync(601), "one slot is free again");
         }
 
+        public static void TestPreviewDoesNotDiscardHistory()
+        {
+            var governor = AfterThreeLoads();
+            Check.True(governor.WouldResync(601), "a later attempt would be allowed");
+            Check.Equal(ResyncDecision.StopTooMany, governor.OnSeriousDesync(600),
+                "previewing a later time cannot erase the first start");
+        }
+
+        public static void TestWindowMovesWithEachSuccessfulStart()
+        {
+            var governor = AfterThreeLoads();
+            governor.Started(601);
+            governor.Loading();
+            governor.Playing(621);
+
+            Check.True(!governor.WouldResync(800), "starts at 200, 400 and 601 still count");
+            Check.True(governor.WouldResync(801), "the second start just expired");
+        }
+
         public static void TestImmediateRelapseTakesPrecedenceOverTheWindowLimit()
         {
             var governor = AfterThreeLoads();
