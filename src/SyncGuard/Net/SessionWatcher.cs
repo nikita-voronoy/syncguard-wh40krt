@@ -102,24 +102,26 @@ namespace SyncGuard.Net
                 return;
             }
 
-            bool inRoom = GameApi.InRoom || Rejoin.Reconnecting;
-            if (!inRoom)
+            if (GameApi.InRoom || Rejoin.Reconnecting)
             {
-                _wasInRoom = false;
-                LeaveCurrentRoom();
-                return;
-            }
-
-            if (!Rejoin.Reconnecting)
-            {
-                string currentRoom = GameApi.RoomText;
-                if (_lastRoomName.Length > 0 && currentRoom.Length > 0 && currentRoom != "-" && currentRoom != "?" && currentRoom != _lastRoomName)
+                // A broken connection still belongs to this room until the rejoin attempt ends.
+                if (Rejoin.Reconnecting)
                 {
-                    _wasInRoom = false;
-                    LeaveCurrentRoom();
+                    return;
+                }
+
+                string currentRoom = GameApi.RoomText;
+                if (_lastRoomName.Length == 0 || currentRoom.Length == 0
+                    || IsRoomPlaceholder(currentRoom) || currentRoom == _lastRoomName)
+                {
+                    return;
                 }
             }
+
+            LeaveCurrentRoom();
         }
+
+        private static bool IsRoomPlaceholder(string name) => name == "-" || name == "?";
 
         private static bool IsTransfer(NetGame.State state) =>
             state == NetGame.State.UploadSaveAndStartLoading || state == NetGame.State.DownloadSaveAndLoading;
@@ -162,61 +164,19 @@ namespace SyncGuard.Net
             }
         }
 
-        /// <summary>Twice a second: room membership, announcements, comparisons, queued transfers.</summary>
+        /// <summary>Twice a second, after the per-frame load and stall checks.</summary>
         public static void Poll()
         {
             if (!_installed)
             {
-                // Done on the first poll rather than at load, when the game's network statics certainly exist.
-                _installed = true;
-                ModChannel.Install();
-                ModChannel.Received += Route;
-                FixCoordinator.Install();
-                SharedSave.Install();
-                Rejoin.Install();
-                TickResend.Install();
-                RoleMemory.Install();
-                ResyncDialog.Install();
-                DesyncObserver.Install();
-                Collector.Install();
-                LogStartup();
-                SessionEnd.RecoverPreviousRun();
+                InstallListeners();
             }
 
-            // Between a broken connection and its return this machine is still in the session.
-            FlushRoomExitIfNeeded();
-            bool inRoom = GameApi.InRoom || Rejoin.Reconnecting;
-            if (inRoom != _wasInRoom)
-            {
-                _wasInRoom = inRoom;
-                if (inRoom)
-                {
-                    _lastRoomName = GameApi.RoomText;
-                    FixRegistry.EnterRoom();
-                    Log.Info("Joined room " + _lastRoomName + (GameApi.IsHost ? " as host." : " as client."));
-                    SessionEnd.OnJoinedRoom();
-                    PatchAudit.Invalidate();
-                }
-                else
-                {
-                    LeaveCurrentRoom();
-                }
-            }
-            else if (inRoom && !Rejoin.Reconnecting)
-            {
-                string roomName = GameApi.RoomText;
-                if (roomName != "-" && roomName != "?")
-                {
-                    _lastRoomName = roomName;
-                }
-            }
-
-            // The journal is kept only in a co-op room: alone there is nobody to differ from.
+            bool inRoom = UpdateRoomMembership();
             Recorder.SetEnabled(inRoom && Main.Settings.Trace && RecorderHooks.Installed > 0);
             Perf.Tick(inRoom);
 
-            // Not tied to the room: a comparison may finish after the session fell apart, and the log of
-            // a session's end is written a moment after it.
+            // Reports and save work can finish after the room has closed.
             CauseFinder.Pump();
             SessionEnd.Pump();
             SaveTransfer.Pump();
@@ -227,39 +187,98 @@ namespace SyncGuard.Net
 
             Resync.Poll();
             Collector.Pump();
-
-            // Who is in the room, what their copies of the mod can do and which mods and DLC they have is
-            // settled in the lobby and while the save loads. During play it does not change (a player who
-            // leaves ends the session), so it is looked at every five seconds instead of twice a second:
-            // often enough for a list that arrived late, and nothing next to hours of play.
-            if (GameApi.NetState == NetGame.State.Playing)
-            {
-                if (++_pollsWhilePlaying % RoomRefreshPolls == 0)
-                {
-                    PeerRegistry.PublishLocal();
-                    RefreshRoom();
-                    Preflight.Poll(Players);
-                }
-            }
-            else
-            {
-                _pollsWhilePlaying = 0;
-                PeerRegistry.PublishLocal();
-                RefreshRoom();
-                Preflight.Poll(Players);
-#if !NEXUS
-                Updater.Poll(Players);
-#endif
-            }
-
+            PollPeerDetails(GameApi.NetState);
             Rejoin.Poll();
             RoleMemory.Poll();
             SessionEnd.Poll(Players);
             RespecSyncFix.Poll();
 
-            // Also during play: a save loaded in the middle of a session is sent without passing the lobby.
+            // A mid-session load sends a save without returning to the lobby.
             SaveTransfer.Poll(Players);
             SharedSave.Poll(Players);
+        }
+
+        // The game's network statics are ready by the first poll.
+        private static void InstallListeners()
+        {
+            _installed = true;
+            ModChannel.Install();
+            ModChannel.Received += Route;
+            FixCoordinator.Install();
+            SharedSave.Install();
+            Rejoin.Install();
+            TickResend.Install();
+            RoleMemory.Install();
+            ResyncDialog.Install();
+            DesyncObserver.Install();
+            Collector.Install();
+            LogStartup();
+            SessionEnd.RecoverPreviousRun();
+        }
+
+        private static bool UpdateRoomMembership()
+        {
+            // A direct switch needs the old room's report before we record the new room.
+            FlushRoomExitIfNeeded();
+            bool inRoom = GameApi.InRoom || Rejoin.Reconnecting;
+            if (!inRoom)
+            {
+                if (_wasInRoom)
+                {
+                    LeaveCurrentRoom();
+                }
+
+                return false;
+            }
+
+            if (!_wasInRoom)
+            {
+                _wasInRoom = true;
+                _lastRoomName = GameApi.RoomText;
+                FixRegistry.EnterRoom();
+                Log.Info("Joined room " + _lastRoomName + (GameApi.IsHost ? " as host." : " as client."));
+                SessionEnd.OnJoinedRoom();
+                PatchAudit.Invalidate();
+            }
+            else if (!Rejoin.Reconnecting)
+            {
+                string roomName = GameApi.RoomText;
+                if (!IsRoomPlaceholder(roomName))
+                {
+                    _lastRoomName = roomName;
+                }
+            }
+
+            return true;
+        }
+
+        private static void PollPeerDetails(NetGame.State state)
+        {
+            // During play, check for late mod and DLC lists every five seconds.
+            // In the lobby or during a transfer, refresh on every poll.
+            bool playing = state == NetGame.State.Playing;
+            if (playing)
+            {
+                _pollsWhilePlaying++;
+                if (_pollsWhilePlaying % RoomRefreshPolls != 0)
+                {
+                    return;
+                }
+            }
+            else
+            {
+                _pollsWhilePlaying = 0;
+            }
+
+            PeerRegistry.PublishLocal();
+            RefreshRoom();
+            Preflight.Poll(Players);
+#if !NEXUS
+            if (!playing)
+            {
+                Updater.Poll(Players);
+            }
+#endif
         }
 
         public static void Reset()
@@ -269,9 +288,7 @@ namespace SyncGuard.Net
                 ModChannel.Received -= Route;
             }
 
-            Players.Clear();
-            KnownActors.Clear();
-            GoneActors.Clear();
+            ClearPlayers();
             _installed = false;
             _wasInRoom = false;
             _lastRoomName = string.Empty;
@@ -281,14 +298,13 @@ namespace SyncGuard.Net
 
         private static void LeaveCurrentRoom()
         {
+            _wasInRoom = false;
             Log.Info("Left the room.");
             _lastRoomName = string.Empty;
 
             // First of all: the journal is still whole and the session's details are still known.
             SessionEnd.OnSessionEnded();
-            Players.Clear();
-            KnownActors.Clear();
-            GoneActors.Clear();
+            ClearPlayers();
             FixCoordinator.Reset();
             Collector.Reset();
             Resync.Reset();
@@ -306,6 +322,13 @@ namespace SyncGuard.Net
             TickResend.Forget();
         }
 
+        private static void ClearPlayers()
+        {
+            Players.Clear();
+            KnownActors.Clear();
+            GoneActors.Clear();
+        }
+
         private static void RefreshRoom()
         {
             GameApi.GetPlayers(Players);
@@ -314,25 +337,14 @@ namespace SyncGuard.Net
             GoneActors.Clear();
             foreach (int known in KnownActors)
             {
-                bool stillHere = false;
-                for (int i = 0; i < Players.Count; i++)
-                {
-                    if (Players[i].Actor == known)
-                    {
-                        stillHere = true;
-                        break;
-                    }
-                }
-
-                if (!stillHere)
+                if (!HasActor(known))
                 {
                     GoneActors.Add(known);
                 }
             }
 
-            for (int i = 0; i < GoneActors.Count; i++)
+            foreach (int gone in GoneActors)
             {
-                int gone = GoneActors[i];
                 KnownActors.Remove(gone);
                 Collector.OnPeerLeft(gone);
                 SharedSave.OnPeerLeft(gone);
@@ -341,13 +353,26 @@ namespace SyncGuard.Net
 #endif
             }
 
-            for (int i = 0; i < Players.Count; i++)
+            foreach (PlayerRef player in Players)
             {
-                if (!Players[i].IsLocal)
+                if (!player.IsLocal)
                 {
-                    KnownActors.Add(Players[i].Actor);
+                    KnownActors.Add(player.Actor);
                 }
             }
+        }
+
+        private static bool HasActor(int actor)
+        {
+            foreach (PlayerRef player in Players)
+            {
+                if (player.Actor == actor)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static void Route(int actor, WireMessage type, byte[] framed)
