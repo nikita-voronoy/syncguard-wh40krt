@@ -51,8 +51,8 @@ namespace SyncGuard.Net
 
         private const int MaxSaveBytes = 32 * 1024 * 1024;
 
-        private static readonly List<SaveInfo> Written = new List<SaveInfo>();
-        private static readonly List<KeyValuePair<int, byte[]>> Outgoing = new List<KeyValuePair<int, byte[]>>();
+        private static readonly Queue<SaveInfo> Written = new Queue<SaveInfo>();
+        private static readonly List<(int Actor, byte[] Data)> Outgoing = new List<(int, byte[])>();
         private static readonly MainThreadQueue MainThread = new MainThreadQueue();
         private static readonly FileAssembler Assembler = new FileAssembler(MaxSaveBytes);
         private static int _transfer = Environment.TickCount & 0xffff;
@@ -105,7 +105,7 @@ namespace SyncGuard.Net
 
         public static void OnPeerLeft(int actor)
         {
-            Outgoing.RemoveAll(pair => pair.Key == actor);
+            Outgoing.RemoveAll(part => part.Actor == actor);
             Assembler.RemoveSender(actor);
         }
 
@@ -113,15 +113,17 @@ namespace SyncGuard.Net
         {
             try
             {
-                if (saveInfo != null && (saveInfo.Type == SaveInfo.SaveType.Manual || saveInfo.Type == SaveInfo.SaveType.Quick))
+                if (saveInfo == null || saveInfo.Type is not (SaveInfo.SaveType.Manual or SaveInfo.SaveType.Quick))
                 {
-                    lock (Written)
+                    return;
+                }
+
+                // This callback also runs in solo play, off the game thread.
+                lock (Written)
+                {
+                    if (_captureWritten)
                     {
-                        // This callback is also installed in solo play and runs off the game thread.
-                        if (_captureWritten)
-                        {
-                            Written.Add(saveInfo);
-                        }
+                        Written.Enqueue(saveInfo);
                     }
                 }
             }
@@ -137,38 +139,44 @@ namespace SyncGuard.Net
             MainThread.Drain(e => Log.Error("[" + Feature + "] ", e));
 
             bool playing = Offered && GameApi.IsPlaying && !OnlyOneSave();
-            SaveInfo? next = null;
-            lock (Written)
-            {
-                _captureWritten = playing;
-                if (!playing)
-                {
-                    return;
-                }
-
-                if (!_busy && Written.Count > 0)
-                {
-                    next = Written[0];
-                    Written.RemoveAt(0);
-                }
-            }
-
-            for (int i = 0; i < PartsPerPoll && Outgoing.Count > 0 && LineIsFree(); i++)
-            {
-                KeyValuePair<int, byte[]> part = Outgoing[0];
-                if (!ModChannel.Send(part.Key, part.Value))
-                {
-                    break;
-                }
-
-                Outgoing.RemoveAt(0);
-            }
-
-            if (next == null)
+            SaveInfo? next = TakeWrittenSave(playing);
+            if (!playing)
             {
                 return;
             }
 
+            SendQueuedParts();
+            if (next != null)
+            {
+                ShareWithPeers(next, players);
+            }
+        }
+
+        private static SaveInfo? TakeWrittenSave(bool playing)
+        {
+            lock (Written)
+            {
+                _captureWritten = playing;
+                return playing && !_busy && Written.Count > 0 ? Written.Dequeue() : null;
+            }
+        }
+
+        private static void SendQueuedParts()
+        {
+            for (int i = 0; i < PartsPerPoll && Outgoing.Count > 0 && LineIsFree(); i++)
+            {
+                var part = Outgoing[0];
+                if (!ModChannel.Send(part.Actor, part.Data))
+                {
+                    return;
+                }
+
+                Outgoing.RemoveAt(0);
+            }
+        }
+
+        private static void ShareWithPeers(SaveInfo save, IReadOnlyList<PlayerRef> players)
+        {
             var targets = new List<int>();
             var holdings = new List<SaveHoldings>();
             bool brotli = true;
@@ -187,12 +195,11 @@ namespace SyncGuard.Net
                 return;
             }
 
-            _busy = true;
-            SaveInfo save = next;
             string path = save.FolderName;
             string meta = (save.Type == SaveInfo.SaveType.Quick ? "quick" : "manual") + "\t" + Clean(save.Name);
             int transfer = ++_transfer;
             int epoch = Volatile.Read(ref _roomEpoch);
+            _busy = true;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
@@ -211,7 +218,9 @@ namespace SyncGuard.Net
         }
 
         // On a worker thread.
-        private static void Prepare(SaveInfo save, string path, string meta, int transfer, int epoch, List<int> targets, List<SaveHoldings> holdings, bool brotli)
+        private static void Prepare(
+            SaveInfo save, string path, string meta, int transfer, int epoch,
+            List<int> targets, List<SaveHoldings> holdings, bool brotli)
         {
             ArraySegment<byte> payload;
             SharedSaveArchive pictures;
@@ -246,7 +255,7 @@ namespace SyncGuard.Net
                 {
                     foreach (byte[] part in parts)
                     {
-                        Outgoing.Add(new KeyValuePair<int, byte[]>(actor, part));
+                        Outgoing.Add((actor, part));
                     }
                 }
 
