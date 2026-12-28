@@ -397,15 +397,9 @@ namespace SyncGuard.Net
 
         private static string NameOf(int actor)
         {
-            foreach (PlayerRef player in SessionWatcher.Snapshot)
-            {
-                if (player.Actor == actor)
-                {
-                    return Clean(player.NickName);
-                }
-            }
-
-            return "player " + actor.ToString(CultureInfo.InvariantCulture);
+            return SessionWatcher.FindPlayer(actor) is PlayerRef player
+                ? Clean(player.NickName)
+                : "player " + actor.ToString(CultureInfo.InvariantCulture);
         }
 
         private static string Clean(string? text)

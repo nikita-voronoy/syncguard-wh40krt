@@ -327,16 +327,7 @@ namespace SyncGuard.Diagnostics
 
         private static string SenderLabel(int actor)
         {
-            string? display = null;
-            foreach (PlayerRef player in SessionWatcher.Snapshot)
-            {
-                if (player.Actor == actor)
-                {
-                    display = player.Display;
-                    break;
-                }
-            }
-
+            string? display = SessionWatcher.FindPlayer(actor)?.Display;
             if (string.IsNullOrEmpty(display))
             {
                 return "actor" + actor;

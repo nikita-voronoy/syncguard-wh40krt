@@ -43,6 +43,32 @@ namespace SyncGuard.Net
         /// </summary>
         public static IReadOnlyList<PlayerRef> Snapshot => Players;
 
+        public static PlayerRef? FindPlayer(int actor)
+        {
+            foreach (PlayerRef player in Players)
+            {
+                if (player.Actor == actor)
+                {
+                    return player;
+                }
+            }
+
+            return null;
+        }
+
+        public static string? LocalDisplayName()
+        {
+            foreach (PlayerRef player in Players)
+            {
+                if (player.IsLocal)
+                {
+                    return player.Display;
+                }
+            }
+
+            return null;
+        }
+
         /// <summary>Every frame: notices a load being announced and, later, this machine entering its loading process.</summary>
         public static void EveryFrame()
         {
@@ -337,7 +363,7 @@ namespace SyncGuard.Net
             GoneActors.Clear();
             foreach (int known in KnownActors)
             {
-                if (!HasActor(known))
+                if (FindPlayer(known) == null)
                 {
                     GoneActors.Add(known);
                 }
@@ -360,19 +386,6 @@ namespace SyncGuard.Net
                     KnownActors.Add(player.Actor);
                 }
             }
-        }
-
-        private static bool HasActor(int actor)
-        {
-            foreach (PlayerRef player in Players)
-            {
-                if (player.Actor == actor)
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         private static void Route(int actor, WireMessage type, byte[] framed)

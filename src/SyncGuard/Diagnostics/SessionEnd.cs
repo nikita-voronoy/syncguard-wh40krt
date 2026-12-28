@@ -433,14 +433,7 @@ namespace SyncGuard.Diagnostics
                 Log.Info("[Session] received the game log of " + senderName + " about the session that broke off: " + logPath);
 
                 var strings = L10n.Current;
-                string hostName = strings.Get(ReportText.Host);
-                foreach (PlayerRef player in SessionWatcher.Snapshot)
-                {
-                    if (player.IsLocal)
-                    {
-                        hostName = player.Display;
-                    }
-                }
+                string hostName = SessionWatcher.LocalDisplayName() ?? strings.Get(ReportText.Host);
 
                 int sessionTick = file.Tick;
                 CauseFinder.RunJob(() => CauseFinder.Report(Summarise(folder, safe, hostName, senderName, sessionTick, strings)));

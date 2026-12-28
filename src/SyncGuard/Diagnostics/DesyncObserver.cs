@@ -267,15 +267,9 @@ namespace SyncGuard.Diagnostics
 
         private static string LocalName()
         {
-            foreach (PlayerRef player in SessionWatcher.Snapshot)
-            {
-                if (player.IsLocal)
-                {
-                    return (GameApi.IsHost ? "host " : "client ") + player.Display;
-                }
-            }
-
-            return GameApi.IsHost ? "host" : "client";
+            string role = GameApi.IsHost ? "host" : "client";
+            string? name = SessionWatcher.LocalDisplayName();
+            return name == null ? role : role + " " + name;
         }
 
         // The area alone does not distinguish a ship's bridge from its cabin. Keep this in
@@ -409,23 +403,11 @@ namespace SyncGuard.Diagnostics
 
         private static void Compare(DesyncIncident incident, int actor, DigestTable theirs)
         {
-            var report = DigestReport.Compare(incident.Digest, theirs, ActorName(actor));
+            string peer = SessionWatcher.FindPlayer(actor)?.Display ?? "actor " + actor;
+            var report = DigestReport.Compare(incident.Digest, theirs, peer);
             Log.Warn("[Desync] " + string.Join("\n  ", report.Summary));
             LastSummary += "\n" + string.Join("\n", report.Summary);
             ReportWriter.Append(incident.Folder, report.Full);
-        }
-
-        private static string ActorName(int actor)
-        {
-            foreach (PlayerRef player in SessionWatcher.Snapshot)
-            {
-                if (player.Actor == actor)
-                {
-                    return player.Display;
-                }
-            }
-
-            return "actor " + actor;
         }
     }
 }
