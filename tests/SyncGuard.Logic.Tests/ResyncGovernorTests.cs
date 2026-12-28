@@ -3,7 +3,18 @@ namespace SyncGuard.Logic.Tests
     /// <summary>When the host answers a desync by loading its state for everyone, and when it stops doing so.</summary>
     public static class ResyncGovernorTests
     {
-        // ---------------------------------------------------------------- the case seen live
+        private static ResyncGovernor AfterThreeLoads()
+        {
+            var governor = new ResyncGovernor();
+            foreach (double start in new[] { 0.0, 200.0, 400.0 })
+            {
+                governor.Started(start);
+                governor.Loading();
+                governor.Playing(start + 20);
+            }
+
+            return governor;
+        }
 
         public static void TestADesyncThatReturnsRightAfterTheLoadStopsTheReloading()
         {
@@ -24,7 +35,28 @@ namespace SyncGuard.Logic.Tests
             Check.Equal(ResyncDecision.Resync, governor.OnSeriousDesync(50), "a new session starts afresh");
         }
 
-        // ---------------------------------------------------------------- ordinary desyncs
+        public static void TestWindowIncludesTheFirstStartAtExactlyTenMinutes()
+        {
+            var governor = AfterThreeLoads();
+            Check.True(!governor.WouldResync(600), "the first start is still in the window");
+            Check.True(!governor.IsStopped, "a preview cannot stop automatic resync");
+            Check.Equal(ResyncDecision.StopTooMany, governor.OnSeriousDesync(600), "fourth attempt");
+        }
+
+        public static void TestPreviewExpiresWithoutStoppingResync()
+        {
+            var governor = AfterThreeLoads();
+            Check.True(!governor.WouldResync(600), "the limit still applies");
+            Check.True(governor.WouldResync(601), "the first start has expired");
+            Check.Equal(ResyncDecision.Resync, governor.OnSeriousDesync(601), "one slot is free again");
+        }
+
+        public static void TestImmediateRelapseTakesPrecedenceOverTheWindowLimit()
+        {
+            var governor = AfterThreeLoads();
+            Check.Equal(ResyncDecision.StopDidNotHold, governor.OnSeriousDesync(465),
+                "exactly 45 seconds after play resumed, both limits apply");
+        }
 
         public static void TestDesyncsThatAreMinutesApartAreEachAnswered()
         {
