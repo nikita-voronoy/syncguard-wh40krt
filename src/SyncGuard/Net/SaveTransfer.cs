@@ -3,12 +3,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Threading;
 using HarmonyLib;
 using Kingmaker.EntitySystem.Persistence;
 using Kingmaker.Networking;
-using Kingmaker.Networking.Tools;
 using SyncGuard.Core;
 using SyncGuard.Logic;
 
@@ -39,7 +37,7 @@ namespace SyncGuard.Net
         private static string? _brotliProblem;
         private static string? _problem;
         private static SaveStore? _store;
-        private static string _folder = string.Empty;
+        private static string _cacheFolder = string.Empty;
         private static string _savesFolder = string.Empty;
         private static volatile Targets? _targets;
         private static volatile Announcement? _announcement;
@@ -120,20 +118,20 @@ namespace SyncGuard.Net
             }
 
             string data = UnityEngine.Application.persistentDataPath;
-            _folder = Path.Combine(data, "SyncGuard", "SaveCache");
+            _cacheFolder = Path.Combine(data, "SyncGuard", "SaveCache");
             _savesFolder = Path.Combine(data, "Saved Games");
-            _store = new SaveStore(_folder);
+            _store = new SaveStore(_cacheFolder);
             _broken = false;
 
             // Everything but the game's two methods is tried out right here, on the runtime the game runs
             // on: zip, hashing, packing, the folder. With Brotli first, and without it if that is what fails.
             _brotli = NativeBrotli.TryCreate(out _brotliProblem);
-            _problem = SavePipeline.SelfTest(_folder, _brotli ?? Deflate, ResolveCodec);
+            _problem = SavePipeline.SelfTest(_cacheFolder, _brotli ?? Deflate, ResolveCodec);
             if (_problem != null && _brotli != null)
             {
                 _brotliProblem = _problem;
                 _brotli = null;
-                _problem = SavePipeline.SelfTest(_folder, Deflate, ResolveCodec);
+                _problem = SavePipeline.SelfTest(_cacheFolder, Deflate, ResolveCodec);
             }
 
             if (_problem != null)
@@ -390,123 +388,19 @@ namespace SyncGuard.Net
             Say("[Save] " + what + ". " + then + " The faster transfer stays off on this machine until the game is restarted.");
         }
 
-        // ---- this machine's own saves
-
-        // On a worker thread. Reads the newest save the game wrote on this machine, as the files a sender's
-        // game would put into its payload, and keeps it; the same save is not read twice.
+        // Import the newest local autosave on a worker. Its files may be a base for the next host save.
         private static void ReadOwnSave()
         {
             lock (StoreLock)
             {
-                ReadNewestOwnSave();
-                RefreshAnnouncement();
-            }
-        }
-
-        private static void ReadNewestOwnSave()
-        {
-            SaveStore? store = _store;
-            if (store == null || !Directory.Exists(_savesFolder))
-            {
-                return;
-            }
-
-            FileInfo? newest = null;
-            foreach (string path in Directory.GetFiles(_savesFolder, "*.zks"))
-            {
-                var file = new FileInfo(path);
-                if (file.Length > 0 && (newest == null || file.LastWriteTimeUtc > newest.LastWriteTimeUtc))
+                if (_store == null)
                 {
-                    newest = file;
-                }
-            }
-
-            if (newest == null)
-            {
-                return;
-            }
-
-            try
-            {
-                string mark = newest.FullName + "|" + newest.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture) + "|" + newest.Length.ToString(CultureInfo.InvariantCulture);
-                string note = Path.Combine(_folder, "own-save.txt");
-                if (File.Exists(note))
-                {
-                    string[] lines = File.ReadAllLines(note);
-                    if (lines.Length == 2 && lines[0] == mark)
-                    {
-                        foreach (byte[] id in store.Ids())
-                        {
-                            if (SaveFormat.Hex(id) == lines[1])
-                            {
-                                return;
-                            }
-                        }
-                    }
+                    return;
                 }
 
-                var watch = Stopwatch.StartNew();
-                int files;
-                byte[] kept;
-                using (var archive = new ZipArchive(File.Open(newest.FullName, FileMode.Open, FileAccess.Read, FileShare.Read), ZipArchiveMode.Read))
-                {
-                    files = SavePipeline.Import(AsSent(archive), store, _brotli ?? Deflate, out kept);
-                }
-
-                Directory.CreateDirectory(_folder);
-                File.WriteAllLines(note, new[] { mark, SaveFormat.Hex(kept) });
-                Say("[Save] read this machine's newest save (" + newest.Name + ", " + files + " files) in "
-                    + watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)
-                    + " s: whatever the next save from another player shares with it will not be sent.");
+                LocalSaveImport.ImportNewest(_savesFolder, _cacheFolder, _store, _brotli ?? Deflate, Say);
+                PublishHoldings(_store);
             }
-            catch (Exception e)
-            {
-                // Nothing depends on it: the save simply travels as if this machine had none of its own.
-                Say("[Save] this machine's newest save (" + newest.Name + ") could not be read (" + e.GetType().Name + ": " + e.Message + "); it is not used.");
-            }
-        }
-
-        // The files of a save as the game's sender puts them into its payload: no screenshots, the fog of
-        // war reduced by the game's own code. The header is left out: a sender rewrites it, so it never
-        // matches.
-        private static IEnumerable<KeyValuePair<string, byte[]>> AsSent(ZipArchive archive)
-        {
-            long largestFog = 0;
-            foreach (ZipArchiveEntry entry in archive.Entries)
-            {
-                if (IsFog(entry.Name) && entry.Length > largestFog)
-                {
-                    largestFog = entry.Length;
-                }
-            }
-
-            FogOfWarAreaCompressor? fog = largestFog > 0 ? new FogOfWarAreaCompressor(largestFog) : null;
-            foreach (ZipArchiveEntry entry in archive.Entries)
-            {
-                string name = entry.Name;
-                if (name == "header.png" || name == "highres.png" || name == "header.json")
-                {
-                    continue;
-                }
-
-                byte[] raw = SavePipeline.Read(entry);
-                if (fog != null && IsFog(name))
-                {
-                    using (var input = new MemoryStream(raw, false))
-                    using (var output = new MemoryStream())
-                    {
-                        fog.Compress(input, output);
-                        raw = output.ToArray();
-                    }
-                }
-
-                yield return new KeyValuePair<string, byte[]>(entry.FullName, raw);
-            }
-        }
-
-        private static bool IsFog(string name)
-        {
-            return name.EndsWith(".fog", StringComparison.Ordinal);
         }
 
         // Shared saves use the same store, but can retry with fewer previews.

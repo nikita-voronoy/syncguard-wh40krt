@@ -66,6 +66,26 @@ internal static partial class Program
         return false;
     }
 
+    private static void CheckLocalImport(Assembly mod, string folder, string cache)
+    {
+        Type importer = mod.GetType("SyncGuard.Net.LocalSaveImport", true);
+        Type storeType = mod.GetType("SyncGuard.Logic.SaveStore", true);
+        object store = Activator.CreateInstance(storeType, cache);
+        object codec = Activator.CreateInstance(mod.GetType("SyncGuard.Logic.DeflateCodec", true));
+        int notices = 0;
+        Action<string> log = _ => notices++;
+        void Import() => importer.GetMethod("ImportNewest").Invoke(null, new[] { folder, cache, store, codec, log });
+
+        Import();
+        Expect(File.Exists(Path.Combine(cache, "own-save.txt")), "the local slot seeds the transfer cache");
+        Import();
+        Expect(notices == 1, "an unchanged slot is imported once");
+        storeType.GetMethod("Clear").Invoke(store, null);
+        Import();
+        Expect(notices == 2 && Directory.GetFiles(cache, "*.sgo").Length == 1,
+            "a marker left after cache eviction cannot suppress the next import");
+    }
+
     private static byte[] TransferSharedSave(Assembly mod, ArraySegment<byte> payload, string folder)
     {
         const BindingFlags hidden = BindingFlags.Static | BindingFlags.NonPublic;
@@ -81,6 +101,7 @@ internal static partial class Program
         Directory.CreateDirectory(cache);
         try
         {
+            CheckLocalImport(mod, folder, Path.Combine(cache, "local"));
             store.SetValue(null, Activator.CreateInstance(store.FieldType, Path.Combine(cache, "sender")));
             Expect(pack.Invoke(null, new object[] { payload, peers, false, 1 }) == null,
                 "a tight budget lets the caller retry without previews");
