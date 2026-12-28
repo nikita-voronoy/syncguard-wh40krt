@@ -146,6 +146,7 @@ internal static partial class Program
         Expect(AccessTools.Method(typeof(Kingmaker.Code.UI.MVVM.View.LoadingScreen.LoadingScreenBaseView), "DestroyViewImplementation") != null,
             "the moment the loading screen closes exists");
         Console.WriteLine("  (patching it needs the game running: its body touches PhotonManager, which cannot be initialised outside Unity)");
+        RecorderHooks(mod);
         Console.WriteLine(_failed == 0 ? "ALL OK" : _failed + " FAILED");
         return _failed == 0 ? 0 : 1;
     }
