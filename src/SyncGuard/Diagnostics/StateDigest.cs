@@ -14,31 +14,6 @@ using SyncGuard.Logic;
 
 namespace SyncGuard.Diagnostics
 {
-    /// <summary>A digest table plus, for every key, a human-readable name of the thing it stands for.</summary>
-    internal sealed class LocalDigest
-    {
-        public LocalDigest(int tick)
-        {
-            Table = new DigestTable(tick);
-        }
-
-        public DigestTable Table { get; }
-
-        public Dictionary<ulong, string> Labels { get; } = new Dictionary<ulong, string>();
-
-        public void Add(string key, string label, ulong value)
-        {
-            ulong hashedKey = Fnv.Hash64(key);
-            Table.Set(hashedKey, value);
-            Labels[hashedKey] = label;
-        }
-
-        public string Label(ulong key)
-        {
-            return Labels.TryGetValue(key, out string? label) ? label : "?";
-        }
-    }
-
     /// <summary>
     /// Breaks the game state down into separately hashed pieces: the five slices the game
     /// itself hashes, every hashable member of the player state, every random-number stream
