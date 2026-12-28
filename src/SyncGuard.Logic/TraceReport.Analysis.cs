@@ -27,14 +27,14 @@ namespace SyncGuard.Logic
             string? foreign = Foreign(first.OnlyHost, host) ?? Foreign(first.OnlyClient, client);
             if (foreign != null)
             {
-                lines.Add(strings.Format("Trace.ExternalCode", foreign));
+                lines.Add(strings.Format(TraceText.ExternalCode, foreign));
             }
 
             int hostSuspectCount = verdict.TotalHostSuspects > 0 ? verdict.TotalHostSuspects : verdict.HostSuspects.Count;
             int clientSuspectCount = verdict.TotalClientSuspects > 0 ? verdict.TotalClientSuspects : verdict.ClientSuspects.Count;
             if (hostSuspectCount + clientSuspectCount > 0)
             {
-                lines.Add(strings.Format("Trace.OutsideChangeCounts", hostName, hostSuspectCount, clientName, clientSuspectCount));
+                lines.Add(strings.Format(TraceText.OutsideChangeCounts, hostName, hostSuspectCount, clientName, clientSuspectCount));
             }
 
             if (lines.Count > evidenceLimit)
@@ -45,8 +45,8 @@ namespace SyncGuard.Logic
             if (LikelyCause(first, verdict, out TraceEvent cause, out bool onHost))
             {
                 string? stack = (onHost ? host : client)?.Stack(cause.Site);
-                lines.Add(strings.Format("Trace.LikelyCause", onHost ? hostName : clientName, cause.Tick, Short(cause),
-                    stack != null ? strings.Format("Trace.CauseSource", Origin(stack)) : string.Empty));
+                lines.Add(strings.Format(TraceText.LikelyCause, onHost ? hostName : clientName, cause.Tick, Short(cause),
+                    stack != null ? strings.Format(TraceText.CauseSource, Origin(stack)) : string.Empty));
             }
 
             return lines;
@@ -89,13 +89,13 @@ namespace SyncGuard.Logic
                 stack ??= journal?.Stack(item.Site);
             }
 
-            lines.Add(strings.Format("Trace.ExtraIds", taker, extra.Count, other, string.Join(", ", ids)));
-            lines.Add(strings.Get("Trace.IdShift"));
+            lines.Add(strings.Format(TraceText.ExtraIds, taker, extra.Count, other, string.Join(", ", ids)));
+            lines.Add(strings.Get(TraceText.IdShift));
             if (journal != null)
             {
                 lines.Add(stack != null
-                    ? strings.Format("Trace.IdSource", Origin(stack))
-                    : strings.Get("Trace.NoIdStack"));
+                    ? strings.Format(TraceText.IdSource, Origin(stack))
+                    : strings.Get(TraceText.NoIdStack));
             }
         }
 
@@ -104,12 +104,12 @@ namespace SyncGuard.Logic
         {
             if (first.OnlyClient.Count == 0)
             {
-                lines.Add(strings.Format("Trace.ExclusiveEvent", hostName, clientName, Short(first.OnlyHost[0])));
+                lines.Add(strings.Format(TraceText.ExclusiveEvent, hostName, clientName, Short(first.OnlyHost[0])));
                 return;
             }
             if (first.OnlyHost.Count == 0)
             {
-                lines.Add(strings.Format("Trace.ExclusiveEvent", clientName, hostName, Short(first.OnlyClient[0])));
+                lines.Add(strings.Format(TraceText.ExclusiveEvent, clientName, hostName, Short(first.OnlyClient[0])));
                 return;
             }
 
@@ -117,18 +117,18 @@ namespace SyncGuard.Logic
             TraceEvent client = first.OnlyClient[0];
             if (host.Key == client.Key)
             {
-                lines.Add(strings.Format("Trace.EventOrder", Short(host)));
+                lines.Add(strings.Format(TraceText.EventOrder, Short(host)));
                 return;
             }
 
             string subject = Subject(host);
             if (subject != Subject(client))
             {
-                lines.Add(strings.Format("Trace.DifferentEvents", hostName, Short(host), clientName, Short(client)));
+                lines.Add(strings.Format(TraceText.DifferentEvents, hostName, Short(host), clientName, Short(client)));
                 return;
             }
 
-            lines.Add(strings.Format("Trace.DifferentValues", subject));
+            lines.Add(strings.Format(TraceText.DifferentValues, subject));
             string fields = DifferentFields(host.Text, client.Text, hostName, clientName);
             if (fields.Length > 0)
             {
@@ -137,10 +137,10 @@ namespace SyncGuard.Logic
 
             foreach (string calculation in DifferentCalculations(first, hostName, clientName))
             {
-                lines.Add(strings.Format("Trace.EarlierCalculation", calculation));
+                lines.Add(strings.Format(TraceText.EarlierCalculation, calculation));
             }
 
-            lines.Add(strings.Get("Trace.EarlierInputs"));
+            lines.Add(strings.Get(TraceText.EarlierInputs));
         }
 
         // Ids drawn on a tick that no fact or entity recorded on that tick carries.

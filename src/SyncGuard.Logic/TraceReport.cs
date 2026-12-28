@@ -59,18 +59,18 @@ namespace SyncGuard.Logic
         {
             if (!verdict.Comparable)
             {
-                return strings.Format("Trace.HeadlineComparisonFailed", verdict.Problem);
+                return strings.Format(TraceText.HeadlineComparisonFailed, verdict.Problem);
             }
 
             if (verdict.FirstTick < 0)
             {
-                return strings.Format("Trace.HeadlineMatchingEvents",
+                return strings.Format(TraceText.HeadlineMatchingEvents,
                     verdict.ToTick, hostName, verdict.HostSuspects.Count, clientName, verdict.ClientSuspects.Count);
             }
 
             TickDifference first = verdict.Differences[0];
             string header = strings.Format(
-                sessionEnd ? "Trace.HeadlineBeforeSessionEnd" : "Trace.HeadlineBeforeDesync",
+                sessionEnd ? TraceText.HeadlineBeforeSessionEnd : TraceText.HeadlineBeforeDesync,
                 first.Tick, Lead(desyncTick - first.Tick, strings));
             List<string> lines = Conclude(verdict, hostName, clientName, strings, evidenceLimit: 2);
             return header + string.Join(" | ", lines);
@@ -98,55 +98,55 @@ namespace SyncGuard.Logic
             var text = new StringBuilder();
             if (sessionEnd)
             {
-                text.Append(strings.Get("Trace.SessionEndTitle")).Append('\n');
-                text.Append(strings.Format("Trace.SessionEndTick", desyncTick));
+                text.Append(strings.Get(TraceText.SessionEndTitle)).Append('\n');
+                text.Append(strings.Format(TraceText.SessionEndTick, desyncTick));
             }
             else
             {
-                text.Append(strings.Get("Trace.DesyncTitle")).Append('\n');
-                text.Append(strings.Format("Trace.DesyncTick", desyncTick));
+                text.Append(strings.Get(TraceText.DesyncTitle)).Append('\n');
+                text.Append(strings.Format(TraceText.DesyncTick, desyncTick));
             }
-            text.Append(strings.Format("Trace.HostEvents", hostName, host.Events.Count, host.Note));
-            text.Append(strings.Format("Trace.ClientEvents", clientName, client.Events.Count, client.Note));
+            text.Append(strings.Format(TraceText.HostEvents, hostName, host.Events.Count, host.Note));
+            text.Append(strings.Format(TraceText.ClientEvents, clientName, client.Events.Count, client.Note));
             AppendErrors(text, hostLog, strings);
             AppendErrors(text, clientLog, strings);
             if (host.Version != client.Version)
             {
-                text.Append(strings.Format("Trace.VersionMismatch", host.Version, client.Version));
+                text.Append(strings.Format(TraceText.VersionMismatch, host.Version, client.Version));
             }
 
             if (!verdict.Comparable)
             {
-                text.Append('\n').Append(strings.Format("Trace.ComparisonFailed", verdict.Problem));
+                text.Append('\n').Append(strings.Format(TraceText.ComparisonFailed, verdict.Problem));
                 return text.ToString();
             }
 
-            text.Append(strings.Format("Trace.ComparedRange", verdict.FromTick, verdict.ToTick));
+            text.Append(strings.Format(TraceText.ComparedRange, verdict.FromTick, verdict.ToTick));
 
             if (verdict.FirstTick < 0)
             {
-                text.Append('\n').Append(strings.Get("Trace.SimulationMatches"));
+                text.Append('\n').Append(strings.Get(TraceText.SimulationMatches));
             }
             else
             {
                 AppendFirstDifference(text, verdict, hostLog, clientLog, desyncTick, strings, sessionEnd);
             }
 
-            text.Append('\n').Append(strings.Get("Trace.OutsideSimulation"));
+            text.Append('\n').Append(strings.Get(TraceText.OutsideSimulation));
             AppendSuspects(text, verdict.HostSuspects, hostLog, strings);
             AppendSuspects(text, verdict.ClientSuspects, clientLog, strings);
             if (verdict.SuspectsOnBoth > 0)
             {
-                text.Append('\n').Append(strings.Format("Trace.MatchingChangesOmitted", verdict.SuspectsOnBoth));
+                text.Append('\n').Append(strings.Format(TraceText.MatchingChangesOmitted, verdict.SuspectsOnBoth));
             }
 
             if (verdict.Differences.Count > 1)
             {
-                text.Append('\n').Append(strings.Format("Trace.FollowingDifferences", verdict.DifferingTicks));
+                text.Append('\n').Append(strings.Format(TraceText.FollowingDifferences, verdict.DifferingTicks));
                 for (int i = 1; i < verdict.Differences.Count; i++)
                 {
                     TickDifference next = verdict.Differences[i];
-                    text.Append(strings.Format("Trace.SubsequentTick", next.Tick));
+                    text.Append(strings.Format(TraceText.SubsequentTick, next.Tick));
                     AppendOnly(text, next.OnlyHost, hostLog, strings);
                     AppendOnly(text, next.OnlyClient, clientLog, strings);
                 }
@@ -161,11 +161,11 @@ namespace SyncGuard.Logic
         {
             TickDifference first = verdict.Differences[0];
             text.Append('\n').Append(strings.Format(
-                sessionEnd ? "Trace.FirstDifferenceBeforeSessionEnd" : "Trace.FirstDifferenceBeforeDesync",
+                sessionEnd ? TraceText.FirstDifferenceBeforeSessionEnd : TraceText.FirstDifferenceBeforeDesync,
                 first.Tick, Lead(desyncTick - first.Tick, strings)));
             if (first.Loading)
             {
-                text.Append(strings.Get("Trace.LoadingTick"));
+                text.Append(strings.Get(TraceText.LoadingTick));
             }
 
             text.Append('\n');
@@ -179,10 +179,10 @@ namespace SyncGuard.Logic
             AppendTick(text, first.HostTick, first.OnlyHost, first.ClientTick, host.Name, first.Tick, strings);
             AppendTick(text, first.ClientTick, first.OnlyClient, first.HostTick, client.Name, first.Tick, strings);
 
-            text.Append('\n').Append(strings.Get("Trace.LastMatchingEvents"));
+            text.Append('\n').Append(strings.Get(TraceText.LastMatchingEvents));
             if (verdict.Before.Count == 0)
             {
-                text.Append(strings.Get("Trace.NoEarlierEvents"));
+                text.Append(strings.Get(TraceText.NoEarlierEvents));
             }
 
             foreach (TraceEvent item in verdict.Before)
@@ -199,7 +199,7 @@ namespace SyncGuard.Logic
                 return;
             }
 
-            text.Append(strings.Format("Trace.RecordingErrors", source.Name));
+            text.Append(strings.Format(TraceText.RecordingErrors, source.Name));
             foreach (string error in source.Journal.Errors)
             {
                 text.Append("   ").Append(error).Append('\n');
@@ -210,7 +210,7 @@ namespace SyncGuard.Logic
         {
             ticks = Math.Max(0, ticks);
             string seconds = (ticks * SecondsPerTick).ToString("0.#", CultureInfo.InvariantCulture);
-            return strings.Format("Trace.LeadTime", ticks, seconds);
+            return strings.Format(TraceText.LeadTime, ticks, seconds);
         }
     }
 }

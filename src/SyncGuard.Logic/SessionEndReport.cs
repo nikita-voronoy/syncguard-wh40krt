@@ -128,51 +128,51 @@ namespace SyncGuard.Logic
             string hostName, string clientName, int sessionTick, Translations strings)
         {
             var text = new StringBuilder();
-            text.Append(strings.Get("SessionEnd.Title")).Append('\n');
-            text.Append(strings.Format("SessionEnd.SessionDetails", sessionTick, hostName, clientName));
+            text.Append(strings.Get(SessionEndText.Title)).Append('\n');
+            text.Append(strings.Format(SessionEndText.SessionDetails, sessionTick, hostName, clientName));
             if (client != null && client.PreviousRun)
             {
-                text.Append(strings.Get("SessionEnd.ClientPreviousRun"));
+                text.Append(strings.Get(SessionEndText.ClientPreviousRun));
             }
 
             if (host != null && host.PreviousRun)
             {
-                text.Append(strings.Get("SessionEnd.HostPreviousRun"));
+                text.Append(strings.Get(SessionEndText.HostPreviousRun));
             }
 
-            text.Append('\n').Append(strings.Get("SessionEnd.Summary"));
+            text.Append('\n').Append(strings.Get(SessionEndText.Summary));
             foreach (string line in Conclude(host, client, hostName, clientName, strings))
             {
                 text.Append("   ").Append(line).Append('\n');
             }
 
-            AppendLog(text, client, strings.Format("SessionEnd.ClientLog", clientName), strings);
-            AppendLog(text, host, strings.Format("SessionEnd.HostLog", hostName), strings);
+            AppendLog(text, client, strings.Format(SessionEndText.ClientLog, clientName), strings);
+            AppendLog(text, host, strings.Format(SessionEndText.HostLog, hostName), strings);
 
-            text.Append('\n').Append(strings.Get("SessionEnd.Journals"));
+            text.Append('\n').Append(strings.Get(SessionEndText.Journals));
             if (verdict == null || hostJournal == null || clientJournal == null)
             {
-                text.Append(strings.Get("SessionEnd.MissingJournals"));
+                text.Append(strings.Get(SessionEndText.MissingJournals));
                 return text.ToString();
             }
 
             int hostEnd = hostJournal.Until >= 0 ? hostJournal.Until : hostJournal.LastTick;
             int clientEnd = clientJournal.Until >= 0 ? clientJournal.Until : clientJournal.LastTick;
-            text.Append(strings.Format("SessionEnd.JournalEndTicks", hostEnd, clientEnd));
+            text.Append(strings.Format(SessionEndText.JournalEndTicks, hostEnd, clientEnd));
             if (!verdict.Comparable)
             {
-                text.Append(strings.Format("SessionEnd.ComparisonFailed", verdict.Problem));
+                text.Append(strings.Format(SessionEndText.ComparisonFailed, verdict.Problem));
                 return text.ToString();
             }
 
             if (verdict.FirstTick < 0)
             {
-                text.Append(strings.Format("SessionEnd.MatchingEvents", verdict.FromTick, verdict.ToTick));
+                text.Append(strings.Format(SessionEndText.MatchingEvents, verdict.FromTick, verdict.ToTick));
                 return text.ToString();
             }
 
             int endTick = Math.Min(hostEnd, clientEnd);
-            text.Append(strings.Get("SessionEnd.SimulationDiverged"));
+            text.Append(strings.Get(SessionEndText.SimulationDiverged));
             text.Append(TraceReport.Render(verdict, hostJournal, clientJournal, hostName, clientName, endTick, strings, sessionEnd: true));
             return text.ToString();
         }
