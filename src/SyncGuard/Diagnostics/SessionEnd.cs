@@ -174,8 +174,13 @@ namespace SyncGuard.Diagnostics
                 // The lines about the disconnect are still being written; the log is read a moment later.
                 Waiting.Add(new Ended
                 {
-                    Folder = folder, HostId = _hostId, AsHost = _asHost, SessionTick = _sessionTick, EndTick = endTick,
-                    LocalName = _localName, OtherNames = _otherNames,
+                    Folder = folder,
+                    HostId = _hostId,
+                    AsHost = _asHost,
+                    SessionTick = _sessionTick,
+                    EndTick = endTick,
+                    LocalName = _localName,
+                    OtherNames = _otherNames,
                     Due = Time.realtimeSinceStartup + LogDelaySeconds,
                 });
                 Remember(_sessionTick, folder);

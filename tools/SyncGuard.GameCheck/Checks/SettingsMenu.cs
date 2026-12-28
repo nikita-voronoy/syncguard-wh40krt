@@ -114,7 +114,10 @@ internal static partial class Program
             {
                 File.WriteAllText(file, invalid);
                 bool rejected = false;
-                try { read.Invoke(null, args); }
+                try
+                {
+                    read.Invoke(null, args);
+                }
                 catch (TargetInvocationException ex)
                 {
                     rejected = ex.InnerException is InvalidOperationException || ex.InnerException is InvalidDataException;

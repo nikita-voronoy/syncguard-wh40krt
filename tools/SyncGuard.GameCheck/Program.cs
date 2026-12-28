@@ -99,7 +99,14 @@ internal static partial class Program
         Console.WriteLine("  (patching them needs the game running: PhotonManager cannot be initialised outside Unity)");
         Console.WriteLine("net.rejoin: tick messages");
         Type resend = mod.GetType("SyncGuard.Net.TickResend", true);
-        try { resend.GetMethod("Install").Invoke(null, null); } catch (Exception e) { Console.WriteLine("  " + (e.InnerException ?? e).Message.Split('\n')[0]); }
+        try
+        {
+            resend.GetMethod("Install").Invoke(null, null);
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("  " + (e.InnerException ?? e).Message.Split('\n')[0]);
+        }
         Console.WriteLine("  installed here: " + resend.GetProperty("Installed").GetValue(null) + " (the message send itself is on PhotonManager, which needs the game)");
 
         // 0.6.18 held back the game's own tick messages it took for copies, and both games stood still.

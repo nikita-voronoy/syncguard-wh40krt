@@ -22,11 +22,14 @@ namespace SyncGuard.Fixes
     internal static class FixCoordinator
     {
         private const string Id = FixSchedule.Capability;
+
         // UMM can replace the assembly in the same lobby, with the same actor number.
         // Its reload code restores annotated public static fields by name before Poll.
         [SaveOnReload]
         public static int LastSequence;
-        private static FixSchedule Schedule = new FixSchedule();
+
+        private static FixSchedule _schedule = new FixSchedule();
+
         public static bool Installed { get; private set; }
 
         public static void Install()
@@ -42,7 +45,7 @@ namespace SyncGuard.Fixes
                 return;
             }
 
-            Schedule = new FixSchedule(LastSequence);
+            _schedule = new FixSchedule(LastSequence);
             Installed = SafePatcher.Prefix(Id,
                 AccessTools.Method(typeof(MessageNetManager), nameof(MessageNetManager.OnMessage),
                     new[] { typeof(byte), typeof(int), typeof(ReadOnlySpan<byte>) }),
@@ -74,11 +77,11 @@ namespace SyncGuard.Fixes
 
         public static void Reset()
         {
-            Schedule.Reset();
+            _schedule.Reset();
             FixRegistry.Unlatch();
         }
 
-        public static void Cancel() => Schedule.Cancel();
+        public static void Cancel() => _schedule.Cancel();
 
         private static int[] Participants(List<PeerCaps?>? caps)
         {
@@ -117,7 +120,7 @@ namespace SyncGuard.Fixes
                 if (__3 != 0)
                 {
                     Log.Warn("[Fixes] Another patch has filled LoadSave. Cancelling this conflicting transfer.");
-                    Schedule.Cancel();
+                    _schedule.Cancel();
                     __result = false;
                     return false;
                 }
@@ -125,8 +128,8 @@ namespace SyncGuard.Fixes
                 var caps = new List<PeerCaps?>();
                 int[] actors = Participants(caps);
                 int local = PhotonManager.Instance.LocalClientId;
-                var packet = Schedule.PrepareUpload(local, actors, caps, FixRegistry.Offered());
-                LastSequence = Schedule.LastSequence;
+                var packet = _schedule.PrepareUpload(local, actors, caps, FixRegistry.Offered());
+                LastSequence = _schedule.LastSequence;
                 SaveTransfer.PrepareUpload(local, actors, caps);
                 __state = true;
                 if (packet.Length > 0)
@@ -143,7 +146,7 @@ namespace SyncGuard.Fixes
             }
             catch (Exception e)
             {
-                Schedule.Cancel();
+                _schedule.Cancel();
                 Log.Error("[Fixes] Cannot prepare the load decision", e);
                 __result = false; // UploadSave raises its normal SendMessageFailException.
                 return false;
@@ -154,7 +157,7 @@ namespace SyncGuard.Fixes
         {
             if (__state)
             {
-                Schedule.Sent(__result);
+                _schedule.Sent(__result);
             }
         }
 
@@ -162,7 +165,7 @@ namespace SyncGuard.Fixes
         {
             if (__0 == MessageNetManager.PacketType.LoadSave && Installed)
             {
-                Schedule.Observe(__1, __2);
+                _schedule.Observe(__1, __2);
             }
         }
 
@@ -176,7 +179,7 @@ namespace SyncGuard.Fixes
 
             try
             {
-                if (Schedule.BeginDownload(__0.ActorNumber, Participants(null), FixRegistry.Offered()))
+                if (_schedule.BeginDownload(__0.ActorNumber, Participants(null), FixRegistry.Offered()))
                 {
                     return true;
                 }
@@ -201,7 +204,7 @@ namespace SyncGuard.Fixes
             NetGame.State state = GameApi.NetState;
             if (state == NetGame.State.UploadSaveAndStartLoading || state == NetGame.State.DownloadSaveAndLoading)
             {
-                List<string>? fixes = Schedule.Commit();
+                List<string>? fixes = _schedule.Commit();
                 if (fixes == null)
                 {
                     throw new SendMessageFailException("SyncGuard has no decision for this save transfer.");

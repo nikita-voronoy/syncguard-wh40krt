@@ -178,8 +178,14 @@ namespace SyncGuard.Core
                 Log.Verbose = s.Verbose;
                 if (s.Trace && RecorderHooks.Installed == 0)
                 {
-                    try { RecorderHooks.Install(); }
-                    catch (Exception e) { Log.Error("Could not enable event recording", e); }
+                    try
+                    {
+                        RecorderHooks.Install();
+                    }
+                    catch (Exception e)
+                    {
+                        Log.Error("Could not enable event recording", e);
+                    }
                 }
             }
 

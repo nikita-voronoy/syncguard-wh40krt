@@ -12,6 +12,28 @@ Keep the branch up to date, resolve review threads and wait for **Logic tests** 
 
 Keep saves, full logs, signing keys and game assemblies out of Git. For source changes, test locally with the installed game. Leave the tracked development binaries and existing signatures untouched. CI tests game-independent code and checks the development packages. The maintainer builds fresh release binaries from reviewed source.
 
+## C# style
+
+Use the [runtime conventions](https://github.com/dotnet/runtime/blob/main/docs/coding-guidelines/coding-style.md)
+with the project's [EditorConfig](.editorconfig). Put braces on their own lines. Use
+`_camelCase` for private fields, including mutable static fields, and `PascalCase` for
+constants and static readonly fields. Keep the names that Harmony, UMM and save data bind to.
+
+Keep simulation decisions in `SyncGuard.Logic` when they can be tested without the game.
+Pass in the time or tick. Keep game access, network sends and UI changes in the caller.
+Explain which thread or tick owns a change when the order matters. Include a regression
+test for boundary cases before simplifying a state transition.
+
+Run the formatting check from the repository root. The trailing slashes select directories.
+Omit `--verify-no-changes` to apply the whitespace fixes. The second command also checks
+the shared source files linked by the test project.
+
+```bash
+dotnet format whitespace . --folder --verify-no-changes --include src/ tests/ installer/ tools/
+dotnet format style tests/SyncGuard.Logic.Tests --verify-no-changes --severity info \
+  --diagnostics IDE0005 IDE0011 IDE0036 IDE0044 IDE0065 IDE1006
+```
+
 ## Commit messages
 
 This repository uses **Conventional Commits** to calculate stable release versions.
