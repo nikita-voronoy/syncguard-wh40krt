@@ -9,7 +9,6 @@ using Kingmaker.EntitySystem.Persistence;
 using Kingmaker.GameCommands;
 using Kingmaker.Networking;
 using Kingmaker.UI.Common;
-using Kingmaker.UnitLogic.Commands;
 using SyncGuard.Core;
 using SyncGuard.Logic;
 using Warhammer.SpaceCombat.Blueprints;

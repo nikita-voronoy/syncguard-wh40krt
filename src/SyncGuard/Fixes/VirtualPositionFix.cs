@@ -17,7 +17,6 @@ using Kingmaker.RuleSystem.Rules.Starships;
 using Kingmaker.UnitLogic;
 using Kingmaker.UnitLogic.Abilities.Components.TargetCheckers;
 using Kingmaker.UnitLogic.Commands;
-using Kingmaker.UnitLogic.Commands.Base;
 using Kingmaker.View;
 using Pathfinding;
 using SyncGuard.Core;

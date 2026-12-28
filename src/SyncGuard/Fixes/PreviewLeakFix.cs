@@ -12,7 +12,6 @@ using Kingmaker.Items;
 using Kingmaker.PubSubSystem.Core;
 using Kingmaker.PubSubSystem.Core.Interfaces;
 using Kingmaker.UnitLogic;
-using Kingmaker.Utility;
 using SyncGuard.Core;
 
 namespace SyncGuard.Fixes

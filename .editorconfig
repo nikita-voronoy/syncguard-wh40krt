@@ -20,6 +20,8 @@ csharp_prefer_braces = true:suggestion
 csharp_using_directive_placement = outside_namespace:suggestion
 dotnet_sort_system_directives_first = true
 dotnet_separate_import_directive_groups = false
+dotnet_diagnostic.IDE0005.severity = suggestion
+dotnet_diagnostic.IDE0036.severity = suggestion
 
 # Prefer explicit types when the initializer doesn't show the type.
 csharp_style_var_for_built_in_types = false:suggestion

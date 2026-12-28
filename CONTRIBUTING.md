@@ -24,13 +24,15 @@ Pass in the time or tick. Keep game access, network sends and UI changes in the 
 Explain which thread or tick owns a change when the order matters. Include a regression
 test for boundary cases before simplifying a state transition.
 
-Run the formatting check from the repository root. The trailing slashes select directories.
-Omit `--verify-no-changes` to apply the whitespace fixes. The second command also checks
-the shared source files linked by the test project.
+Run these checks from the repository root. The trailing slashes select directories.
+The test run builds the source generator in Debug, the configuration used by the style
+check. Without the generator, the formatter can mark imports for generated types as unused.
+Keep `--verify-no-changes` while reviewing the proposed changes.
 
 ```bash
 dotnet format whitespace . --folder --verify-no-changes --include src/ tests/ installer/ tools/
-dotnet format style tests/SyncGuard.Logic.Tests --verify-no-changes --severity info \
+dotnet run --project tests/SyncGuard.Logic.Tests
+dotnet format style tests/SyncGuard.Logic.Tests --no-restore --verify-no-changes --severity info \
   --diagnostics IDE0005 IDE0011 IDE0036 IDE0044 IDE0065 IDE1006
 ```
 

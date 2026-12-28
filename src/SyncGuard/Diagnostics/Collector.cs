@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using Kingmaker.Networking;
 using SyncGuard.Core;
 using SyncGuard.Logic;
 using SyncGuard.Net;
