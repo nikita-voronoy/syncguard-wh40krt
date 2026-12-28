@@ -15,31 +15,10 @@ using SyncGuard.Logic;
 namespace SyncGuard.Net
 {
     /// <summary>
-    /// A faster transfer of the save between players who both run this mod.
-    ///
-    /// The game sends the whole save, nine megabytes and growing, every time a session starts or
-    /// a save is loaded, through a relay that passes about a quarter of a megabyte a second:
-    /// forty seconds each time. Three things are done about it:
-    ///
-    ///   - both sides keep the save that travelled, whoever sent it, and the next one goes as a
-    ///     difference: a file the receiver holds already is not sent, a file it holds an earlier
-    ///     version of goes as changes, and only the rest goes whole (SaveExchange);
-    ///   - both players' games write saves of the same campaign (each machine makes its own
-    ///     autosave at every change of area), so a machine that is not hosting reads its own
-    ///     newest save, and whatever the host's save shares with it is not sent either. It makes no
-    ///     difference which player hosts next, or from whose copy of the game the save is loaded;
-    ///   - what does travel is packed with Brotli from the game's runtime instead of deflate.
-    ///
-    /// The game's own code stays in charge of everything else. It asks SavePacker for the bytes
-    /// to send and hands the received bytes back to SavePacker; this class only replaces those
-    /// bytes on the way out and puts the original ones back on the way in. The transport, the
-    /// progress bar and the loading that follows see a smaller payload and nothing else.
-    ///
-    /// It is used only when every other player in the room has announced it. On the receiving
-    /// side every rebuilt file is checked against the hash the sender gave; a save that does not
-    /// check out is refused, never loaded. And it gets one chance: if preparing or rebuilding a
-    /// save ever fails, this copy stops offering the feature until the game is restarted, so the
-    /// very next attempt travels the game's own way.
+    /// Use save differences only when every recipient supports them. The game still owns
+    /// the transport. Its packer sees the original files after we restore and verify them.
+    /// If packing fails, send the original archive. A corrupt incoming package must stop
+    /// the download. In either case the next transfer uses the game's normal path.
     /// </summary>
     internal static class SaveTransfer
     {
@@ -48,6 +27,8 @@ namespace SyncGuard.Net
         /// <summary>What the relay was measured to pass, for the estimate in the log line.</summary>
         private const double RelayKilobytesPerSecond = 233;
 
+        // Threads must publish a matching holdings announcement before releasing the store.
+        private static readonly object StoreLock = new object();
         private static readonly ISaveCodec Deflate = new DeflateCodec();
         private static readonly SaveHoldings NothingHeld = new SaveHoldings();
         private static readonly List<string> Messages = new List<string>();
@@ -147,12 +128,12 @@ namespace SyncGuard.Net
             // Everything but the game's two methods is tried out right here, on the runtime the game runs
             // on: zip, hashing, packing, the folder. With Brotli first, and without it if that is what fails.
             _brotli = NativeBrotli.TryCreate(out _brotliProblem);
-            _problem = SavePipeline.SelfTest(_folder, _brotli ?? Deflate, Codecs);
+            _problem = SavePipeline.SelfTest(_folder, _brotli ?? Deflate, ResolveCodec);
             if (_problem != null && _brotli != null)
             {
                 _brotliProblem = _problem;
                 _brotli = null;
-                _problem = SavePipeline.SelfTest(_folder, Deflate, Codecs);
+                _problem = SavePipeline.SelfTest(_folder, Deflate, ResolveCodec);
             }
 
             if (_problem != null)
@@ -230,7 +211,7 @@ namespace SyncGuard.Net
                     return null;
                 }
                 allBrotli &= peer.Has(Features.SaveBrotli);
-                holdings.Add(PeerHoldings.TryGetValue(actor, out SaveHoldings? held) ? held : NothingHeld);
+                holdings.Add(HoldingsOf(actor));
             }
             return holdings.Count > 0 ? new Targets(allBrotli, holdings) : null;
         }
@@ -306,7 +287,7 @@ namespace SyncGuard.Net
             }
         }
 
-        private static ISaveCodec Codecs(byte id)
+        private static ISaveCodec ResolveCodec(byte id)
         {
             if (id == DeflateCodec.CodecId)
             {
@@ -344,32 +325,16 @@ namespace SyncGuard.Net
                 }
 
                 var watch = Stopwatch.StartNew();
-                ISaveCodec codec = targets.AllBrotli && _brotli != null ? _brotli : Deflate;
-                SavePackResult? packed;
-                lock (StoreLock)
-                {
-                    packed = SavePipeline.Prepare(payload, store, targets.Holdings, codec, Codecs);
-                    if (packed != null)
-                    {
-                        RefreshAnnouncement();
-                    }
-                }
-
+                ISaveCodec codec = SendingCodec(targets.AllBrotli);
+                SavePackResult? packed = Pack(payload, store, targets.Holdings, codec, int.MaxValue);
                 if (packed == null)
                 {
                     Say("[Save] this save would have come out larger than the game's own payload; it goes the game's own way.");
                     return;
                 }
 
+                Say(DescribeSend(payload.Count, packed, codec, watch.Elapsed));
                 __result = new ArraySegment<byte>(packed.Package);
-
-                SaveExchangeStats stats = packed.Stats;
-                int has = stats.Same + stats.SameElsewhere;
-                Say("[Save] sending " + Size(packed.Package.Length) + " where the game would send " + Size(payload.Count) + ": about "
-                    + Seconds(packed.Package.Length) + " on the wire instead of " + Seconds(payload.Count) + ". Of " + stats.Files + " files the other side has "
-                    + has + " already" + (stats.SameElsewhere > 0 ? " (" + stats.SameElsewhere + " of them only among its own saves)" : string.Empty) + ", "
-                    + stats.Patched + " go as changes, " + stats.Whole + " whole; packed with " + (codec.Id == NativeBrotli.CodecId ? "Brotli" : "deflate")
-                    + ", prepared in " + watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s.");
             }
             catch (Exception e)
             {
@@ -400,28 +365,14 @@ namespace SyncGuard.Net
             try
             {
                 var watch = Stopwatch.StartNew();
-                SaveExchangeStats stats;
-                lock (StoreLock)
-                {
-                    __0 = SavePipeline.Restore(package, store, _brotli ?? Deflate, Codecs, out stats);
-                    RefreshAnnouncement();
-                }
-
-                Say("[Save] received " + Size(package.Length) + " and rebuilt the save from it"
-                    + (stats.Same + stats.Patched > 0 ? " and from what is kept here" : string.Empty) + ": " + stats.Files + " files, "
-                    + (stats.RawBytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB, every one checked against the sender's hash ("
-                    + stats.Same + " as kept, " + stats.Patched + " from changes, " + stats.Whole + " whole); took "
-                    + watch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s.");
+                byte[] payload = Restore(package, store, out SaveExchangeStats stats);
+                Say(DescribeReceive(package.Length, stats, watch.Elapsed));
+                __0 = payload;
             }
             catch (Exception e)
             {
                 GiveUp("the save that arrived as a difference could not be rebuilt exactly (" + e.Message + ")",
                     "It is not loaded, and what was kept here is dropped. Start the session again: the save will travel the game's own way.");
-                lock (StoreLock)
-                {
-                    RefreshAnnouncement();
-                }
-
                 throw;
             }
             finally
@@ -558,13 +509,7 @@ namespace SyncGuard.Net
             return name.EndsWith(".fog", StringComparison.Ordinal);
         }
 
-        // ---- what is told to others
-
-        // On a worker thread: reads what is kept, which is a few files of a few megabytes.
-        // ---- for SharedSave: the same store and packing, outside a session load
-
-        /// <summary>Packing and unpacking of saves are not done by two threads at once.</summary>
-        internal static readonly object StoreLock = new object();
+        // Shared saves use the same store, but can retry with fewer previews.
 
         internal static bool CanShare => Offered && _store != null;
 
@@ -581,16 +526,7 @@ namespace SyncGuard.Net
             Interlocked.Increment(ref _activeWorkers);
             try
             {
-                lock (StoreLock)
-                {
-                    SavePackResult? packed = SavePipeline.Prepare(payload, store, holdings, brotli && _brotli != null ? _brotli : Deflate, Codecs, budget);
-                    if (packed != null)
-                    {
-                        RefreshAnnouncement();
-                    }
-
-                    return packed;
-                }
+                return Pack(payload, store, holdings, SendingCodec(brotli), budget);
             }
             finally
             {
@@ -611,22 +547,9 @@ namespace SyncGuard.Net
             Interlocked.Increment(ref _activeWorkers);
             try
             {
-                lock (StoreLock)
-                {
-                    try
-                    {
-                        byte[] payload = SavePipeline.Restore(data, store, _brotli ?? Deflate, Codecs, out SaveExchangeStats restored);
-                        stats = restored;
-                        RefreshAnnouncement();
-                        return payload;
-                    }
-                    catch
-                    {
-                        // SavePipeline.Restore clears the store on hash/corruption failure; keep the announcement honest.
-                        RefreshAnnouncement();
-                        throw;
-                    }
-                }
+                byte[] payload = Restore(data, store, out SaveExchangeStats restored);
+                stats = restored;
+                return payload;
             }
             finally
             {
@@ -634,19 +557,60 @@ namespace SyncGuard.Net
             }
         }
 
-        private static void RefreshAnnouncement()
-        {
-            SaveStore? store = _store;
-            if (store == null)
-            {
-                return;
-            }
+        private static ISaveCodec SendingCodec(bool allBrotli) =>
+            allBrotli && _brotli != null ? _brotli : Deflate;
 
+        private static SavePackResult? Pack(
+            ArraySegment<byte> payload,
+            SaveStore store,
+            IList<SaveHoldings> holdings,
+            ISaveCodec codec,
+            int budget)
+        {
             lock (StoreLock)
             {
-                byte[] framed = SaveHoldingsMessage.Encode(SavePipeline.Holdings(store));
-                _announcement = new Announcement(framed, Interlocked.Increment(ref _announcements));
+                SavePackResult? packed = SavePipeline.Prepare(payload, store, holdings, codec, ResolveCodec, budget);
+                if (packed != null)
+                {
+                    PublishHoldings(store);
+                }
+
+                return packed;
             }
+        }
+
+        private static byte[] Restore(byte[] package, SaveStore store, out SaveExchangeStats stats)
+        {
+            lock (StoreLock)
+            {
+                try
+                {
+                    return SavePipeline.Restore(package, store, _brotli ?? Deflate, ResolveCodec, out stats);
+                }
+                finally
+                {
+                    // Restore clears the store on corruption. Advertise that change even on failure.
+                    PublishHoldings(store);
+                }
+            }
+        }
+
+        private static void RefreshAnnouncement()
+        {
+            lock (StoreLock)
+            {
+                if (_store != null)
+                {
+                    PublishHoldings(_store);
+                }
+            }
+        }
+
+        // Caller holds StoreLock. The main thread reads the frame and its revision together.
+        private static void PublishHoldings(SaveStore store)
+        {
+            byte[] framed = SaveHoldingsMessage.Encode(SavePipeline.Holdings(store));
+            _announcement = new Announcement(framed, Interlocked.Increment(ref _announcements));
         }
 
         private static void InBackground(Action work)
@@ -677,7 +641,31 @@ namespace SyncGuard.Net
             }
         }
 
-        // ---- wording
+        private static string DescribeSend(int originalBytes, SavePackResult packed, ISaveCodec codec, TimeSpan elapsed)
+        {
+            SaveExchangeStats stats = packed.Stats;
+            int sentBytes = packed.Package.Length;
+            int alreadyHeld = stats.Same + stats.SameElsewhere;
+            string localOnly = stats.SameElsewhere == 0 ? string.Empty : $" ({stats.SameElsewhere} only in local saves)";
+            string compression = codec.Id == NativeBrotli.CodecId ? "Brotli" : "deflate";
+
+            return $"[Save] sending {Size(sentBytes)} instead of {Size(originalBytes)} "
+                + $"(estimated {Seconds(sentBytes)} instead of {Seconds(originalBytes)}). "
+                + $"Of {stats.Files} files the peers have {alreadyHeld} already{localOnly}, "
+                + $"{stats.Patched} go as changes, {stats.Whole} whole. "
+                + $"Packed with {compression} in {Duration(elapsed)}.";
+        }
+
+        private static string DescribeReceive(int receivedBytes, SaveExchangeStats stats, TimeSpan elapsed)
+        {
+            string megabytes = (stats.RawBytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture);
+            return $"[Save] received {Size(receivedBytes)} and verified {stats.Files} files ({megabytes} MB). "
+                + $"{stats.Same} as kept, {stats.Patched} from changes, {stats.Whole} whole. "
+                + $"Restored in {Duration(elapsed)}.";
+        }
+
+        private static string Duration(TimeSpan elapsed) =>
+            elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s";
 
         private static void Say(string line)
         {
