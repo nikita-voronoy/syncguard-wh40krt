@@ -95,6 +95,18 @@ namespace SyncGuard.Logic
             }
 
             verdict.Comparable = true;
+            CompareTicks(host, client, verdict, maxDetailed);
+            if (verdict.FirstTick >= 0)
+            {
+                CollectContext(host, verdict, context);
+            }
+
+            CompareSuspects(host, client, verdict, suspectTicks, maxSuspects);
+            return verdict;
+        }
+
+        private static void CompareTicks(TraceJournal host, TraceJournal client, TraceVerdict verdict, int maxDetailed)
+        {
             Dictionary<int, List<TraceEvent>> hostTicks = ByTick(host, verdict.FromTick, verdict.ToTick);
             Dictionary<int, List<TraceEvent>> clientTicks = ByTick(client, verdict.FromTick, verdict.ToTick);
 
@@ -105,35 +117,11 @@ namespace SyncGuard.Logic
             {
                 List<TraceEvent> hostAll = hostTicks.TryGetValue(tick, out List<TraceEvent>? h) ? h : none;
                 List<TraceEvent> clientAll = clientTicks.TryGetValue(tick, out List<TraceEvent>? c) ? c : none;
-                List<TraceEvent> hostCompared = Select(hostAll);
-                List<TraceEvent> clientCompared = Select(clientAll);
-                if (hostCompared.Count == 0 && clientCompared.Count == 0)
+                TickDifference? difference = CompareTick(tick, hostAll, clientAll);
+                if (difference == null)
                 {
                     continue;
                 }
-
-                // Simulation steps must match event for event. A load creates the same things on
-                // every machine, but what finishes first there depends on the disk.
-                var difference = new TickDifference { Tick = tick };
-                Diff(Part(hostCompared, loading: false), Part(clientCompared, loading: false), false, difference.OnlyHost, difference.OnlyClient);
-                int ordered = difference.OnlyHost.Count + difference.OnlyClient.Count;
-                Diff(Part(hostCompared, loading: true), Part(clientCompared, loading: true), true, difference.OnlyHost, difference.OnlyClient);
-
-                // The same step can carry the loading mark on one machine only. Seen live: the machine
-                // that writes a save is inside a loading process for that moment, so the commands of
-                // that tick are marked there and nowhere else, and one command looked like two
-                // differences an hour before the real one. Such a pair is one event.
-                if (CancelAcrossParts(difference.OnlyHost, difference.OnlyClient) > 0)
-                {
-                    ordered = CountOutsideLoading(difference.OnlyHost) + CountOutsideLoading(difference.OnlyClient);
-                }
-
-                if (difference.OnlyHost.Count == 0 && difference.OnlyClient.Count == 0)
-                {
-                    continue;
-                }
-
-                difference.Loading = ordered == 0;
 
                 verdict.DifferingTicks++;
                 if (verdict.Differences.Count < maxDetailed)
@@ -143,35 +131,65 @@ namespace SyncGuard.Logic
                     verdict.Differences.Add(difference);
                 }
             }
+        }
 
-            int anchor = verdict.FirstTick >= 0 ? verdict.FirstTick : verdict.ToTick;
-            if (verdict.FirstTick >= 0)
+        private static TickDifference? CompareTick(int tick, List<TraceEvent> host, List<TraceEvent> client)
+        {
+            var left = SplitByPhase(host);
+            var right = SplitByPhase(client);
+            if (left.Simulation.Count == 0 && left.Loading.Count == 0
+                && right.Simulation.Count == 0 && right.Loading.Count == 0)
             {
-                for (int i = 0; i < host.Events.Count; i++)
-                {
-                    TraceEvent item = host.Events[i];
-                    if (item.Compared && item.Tick >= verdict.FromTick && item.Tick < verdict.FirstTick)
-                    {
-                        verdict.Before.Add(item);
-                    }
-                }
+                return null;
+            }
 
-                if (verdict.Before.Count > context)
+            // Simulation steps must match event for event. During a load the order of
+            // completion depends on the local disk, so compare only occurrence counts.
+            var difference = new TickDifference { Tick = tick };
+            Diff(left.Simulation, right.Simulation, unordered: false, difference.OnlyHost, difference.OnlyClient);
+            Diff(left.Loading, right.Loading, unordered: true, difference.OnlyHost, difference.OnlyClient);
+
+            // Saving a game can mark a command as loading on the writer alone.
+            CancelAcrossParts(difference.OnlyHost, difference.OnlyClient);
+            if (difference.OnlyHost.Count == 0 && difference.OnlyClient.Count == 0)
+            {
+                return null;
+            }
+
+            difference.Loading = difference.OnlyHost.TrueForAll(item => item.Loading)
+                && difference.OnlyClient.TrueForAll(item => item.Loading);
+            return difference;
+        }
+
+        private static void CollectContext(TraceJournal host, TraceVerdict verdict, int context)
+        {
+            foreach (TraceEvent item in host.Events)
+            {
+                if (item.Compared && item.Tick >= verdict.FromTick && item.Tick < verdict.FirstTick)
                 {
-                    verdict.Before.RemoveRange(0, verdict.Before.Count - context);
+                    verdict.Before.Add(item);
                 }
             }
 
+            if (verdict.Before.Count > context)
+            {
+                verdict.Before.RemoveRange(0, verdict.Before.Count - context);
+            }
+        }
+
+        private static void CompareSuspects(
+            TraceJournal host, TraceJournal client, TraceVerdict verdict, int suspectTicks, int maxSuspects)
+        {
+            int anchor = verdict.FirstTick >= 0 ? verdict.FirstTick : verdict.ToTick;
             // What both machines did alike from outside the simulation cannot be what set them apart.
             List<TraceEvent> hostSuspects = Suspects(host, anchor - suspectTicks, anchor);
             List<TraceEvent> clientSuspects = Suspects(client, anchor - suspectTicks, anchor);
-            Diff(hostSuspects, clientSuspects, true, verdict.HostSuspects, verdict.ClientSuspects);
+            Diff(hostSuspects, clientSuspects, unordered: true, verdict.HostSuspects, verdict.ClientSuspects);
             verdict.SuspectsOnBoth = hostSuspects.Count - verdict.HostSuspects.Count;
             verdict.TotalHostSuspects = verdict.HostSuspects.Count;
             verdict.TotalClientSuspects = verdict.ClientSuspects.Count;
             KeepEdges(verdict.HostSuspects, maxSuspects);
             KeepEdges(verdict.ClientSuspects, maxSuspects);
-            return verdict;
         }
 
         // Events recorded inside the game's update, per tick, in the order they happened.
@@ -197,38 +215,24 @@ namespace SyncGuard.Logic
             return ticks;
         }
 
-        private static List<TraceEvent> Select(List<TraceEvent> all)
+        private static (List<TraceEvent> Simulation, List<TraceEvent> Loading) SplitByPhase(List<TraceEvent> all)
         {
-            var compared = new List<TraceEvent>(all.Count);
-            for (int i = 0; i < all.Count; i++)
+            var simulation = new List<TraceEvent>();
+            var loading = new List<TraceEvent>();
+            foreach (TraceEvent item in all)
             {
-                if (all[i].Compared)
+                if (item.Compared)
                 {
-                    compared.Add(all[i]);
+                    (item.Loading ? loading : simulation).Add(item);
                 }
             }
 
-            return compared;
-        }
-
-        private static List<TraceEvent> Part(List<TraceEvent> events, bool loading)
-        {
-            var part = new List<TraceEvent>();
-            for (int i = 0; i < events.Count; i++)
-            {
-                if (events[i].Loading == loading)
-                {
-                    part.Add(events[i]);
-                }
-            }
-
-            return part;
+            return (simulation, loading);
         }
 
         // Takes out pairs of the same event of which one side was recorded during a load and the other was not.
-        private static int CancelAcrossParts(List<TraceEvent> onlyHost, List<TraceEvent> onlyClient)
+        private static void CancelAcrossParts(List<TraceEvent> onlyHost, List<TraceEvent> onlyClient)
         {
-            int cancelled = 0;
             for (int i = 0; i < onlyHost.Count;)
             {
                 int match = -1;
@@ -249,24 +253,7 @@ namespace SyncGuard.Logic
 
                 onlyHost.RemoveAt(i);
                 onlyClient.RemoveAt(match);
-                cancelled++;
             }
-
-            return cancelled;
-        }
-
-        private static int CountOutsideLoading(List<TraceEvent> events)
-        {
-            int count = 0;
-            for (int i = 0; i < events.Count; i++)
-            {
-                if (!events[i].Loading)
-                {
-                    count++;
-                }
-            }
-
-            return count;
         }
 
         private static List<TraceEvent> Suspects(TraceJournal journal, int from, int to)
